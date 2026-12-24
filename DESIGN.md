@@ -3,13 +3,6 @@
 `rig` (rotaros/rig) is an open-source Rotaros product in its own repository. This file is the source of truth for implementation. "Must" is a requirement.
 "Verify" marks an assumption to prove with a spike before building on it.
 
-References:
-
-- [Strict Go setup for coding agents](https://claude.ai/artifact/J877HHJFrPULGAk5wQraDW): the code standards
-  (section 14). Required before writing code.
-- [Plan: deterministic Laravel dev tool in Go](https://claude.ai/artifact/FztKu4TC2aptbxVHj23sWF): the earlier
-  plan and usage guide, for background only. It is out of date; where they differ, this file wins.
-
 ## 1. What and why
 
 A Go CLI that gives a Laravel project, and every git worktree of it, its own reproducible local environment:
@@ -96,13 +89,14 @@ flowchart TB
 | `~/.local/state/rig/` | `registry.db`, `rig.sock`, service data, logs, snapshots, CA, generated flakes |
 | `~/.cache/rig/` | Cached Nix environments |
 
-All are mode 0700. Secret-bearing files are 0600.
+All are mode 0700. Secret-bearing files are 0600. A unix socket path is limited to 107 bytes on Linux and 103 on
+macOS, so keep the state directory's socket names short.
 
 ## 4. Go structure
 
 ```text
 cmd/rig/main.go        wiring only, the only place that exits
-internal/cli           cobra commands
+cmd                    cobra commands (package cmd), the only place with cobra globals
 internal/mcpserver     MCP tools
 internal/api           client and server for the unix socket
 internal/core          use cases, domain types, ports (interfaces)
@@ -122,11 +116,11 @@ internal/execx         the only package that starts subprocesses
 
 ```mermaid
 flowchart LR
-    cli --> api
+    cmd --> api
     mcpserver --> api
     api --> core
     adapters["registry, git, provider, service, framework, lang, supervisor, proxy, trust, config, envbuild, execx"] --> core
-    main[cmd/rig] --> cli
+    main[cmd/rig] --> cmd
     main --> mcpserver
     main --> adapters
 ```
@@ -336,8 +330,7 @@ them. `[php.ini]` and `[services.<name>.settings]` hold plain key and value pair
 - `init` writes process commands for the choice, using each package manager's own syntax: npm needs `--` before
   script arguments and pnpm must not have it. `bun run` still honours a script's Node shebang, so the Bun
   runtime needs `bun --bun run`.
-- Verify with Bun as runtime: Vite and the Laravel plugin, live reload through the proxy, trust of the local CA,
-  and that Trivy reads the lock file (it reads `bun.lock`, not the binary `bun.lockb`, so `doctor` asks to migrate).
+- Trivy reads `bun.lock`, not the binary `bun.lockb`, so `doctor` asks to migrate.
 
 ### FrankenPHP and Octane
 
@@ -347,38 +340,42 @@ With `php.server = "frankenphp"` the `web` process is `php artisan octane:start 
 
 - **Loopback only.** Octane's `--host` does not restrict where FrankenPHP listens. `rig` writes a copy of the
   installed Octane's Caddyfile, with the global option `default_bind 127.0.0.1`, to its state directory and passes
-  it as `--caddyfile`. A test checks that `web` listens on loopback only.
-
-- **One PHP for everything.** FrankenPHP embeds a thread-safe (ZTS) PHP. The CLI, Composer and tests must use a
-  PHP with the same version, extensions and ini. The `frankenphp` package in nixpkgs already builds a ZTS PHP
-  from the default series, which is probably cached. Another series or extension set may compile locally. Spike:
-  build time, and every listed extension under ZTS.
-- **Binary.** Octane must use the locked FrankenPHP from `PATH` and must never download its own. `doctor` warns
-  about a `frankenphp` file in the project root. Check that the locked binary is found before starting, because
-  Octane otherwise offers to download one. Verify which one it picks when both exist.
+  it as `--caddyfile`. A test checks the listening address of `web`; a request from the LAN is not enough, because a
+  firewall can hide the problem.
+- **One PHP for everything.** FrankenPHP embeds a thread-safe (ZTS) PHP. The CLI, Composer and tests must use that
+  same PHP, extensions and ini: a non-ZTS CLI with the ZTS extension directory breaks. nixpkgs caches FrankenPHP
+  for its default PHP series only. Another series or extension set compiles locally, which takes minutes (7 to 14
+  for PHP 8.4 in the spikes).
+- **Binary.** Octane must use the locked FrankenPHP from `PATH`, which it prefers to one in the project root, and
+  must never download its own. `doctor` warns about a `frankenphp` file in the project root. Check that the locked
+  binary is found before starting, because Octane otherwise offers to download one.
 - **Project write.** `octane:start` creates `public/frankenphp-worker.php` if missing (see section 11).
-- **Ports.** FrankenPHP has an admin endpoint that defaults to 2019. Give every instance its own
-  (`PORT_SERVER_ADMIN`, passed as `--admin-port`), and its own `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
-- **Code changes.** Workers keep code in memory. The dev command uses `--watch`. It needs no JavaScript package in
-  the project, because FrankenPHP has its own watcher (18.1, finding 3). `rig` restarts `web` after `.env`,
-  `rig.local.toml` or lock changes.
-- **Guard.** `$_SERVER` is reset between requests in worker mode, and `$_ENV` is not. The values must therefore
-  be right in the server's process environment, not only patched by the prepend file. Spike: does
-  `auto_prepend_file` run for the worker script, and does `octane:start` from a stale shell still reach the
-  right database?
+- **Ports.** FrankenPHP has an admin endpoint. Its default depends on the web port (2019 plus the web port minus
+  8000) and can land on another instance's port. Give every instance its own (`PORT_SERVER_ADMIN`, passed as
+  `--admin-port`), and its own `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
+- **Code changes.** Workers keep code in memory. The dev command uses `--watch`, which needs no JavaScript package
+  in the project because FrankenPHP has its own watcher. `rig` restarts `web` after `.env`, `rig.local.toml` or
+  lock changes.
+- **Guard.** `auto_prepend_file` runs for the worker script. In worker mode `$_SERVER` is rebuilt from the server's
+  process environment on each request, so the values must be right there, not only patched by the prepend file.
+  They are when the server starts through `octane:start`, which the guard covers.
 
 ## 6. Nix provider
 
 - `rig` generates `flake.nix` and `flake.lock` in the state directory from `rig.toml` and `rig.lock`. Nothing Nix
   related is written into the project, because flakes ignore untracked files.
 - The environment comes from `nix print-dev-env --json`, cached by lock hash and system, with a GC root so
-  `nix-collect-garbage` cannot remove it.
+  `nix-collect-garbage` cannot remove it. A profile is enough as a GC root. Read the cache without calling `nix`,
+  which takes seconds.
+- Do not pass on what the build environment sets for itself: `HOME`, `TMPDIR`, `TERM`, `SHELL`, `out`, and the Nix
+  compiler and Apple SDK variables (`CC`, `SDKROOT`, `DEVELOPER_DIR`).
 - Store paths and versions follow the pinned nixpkgs. `php = "8.4"` selects the series, not a patch release.
 - Binary cache signature checking stays on. `rig` adds no cache on its own.
 - Caddy comes from the nixpkgs revision built into the `rig` release, not from the project.
 - Own flake: `.envrc` contains `use flake` followed by `rig env --export bash --no-toolchain`, so `rig` adds only
   its variables. Also publish a `lib.mkToolchain` flake output so a user's flake can build the same toolchain
-  from `rig.toml`. Verify how this interacts with `rig.lock`.
+  from `rig.toml`. It honours `rig.lock` by fetching nixpkgs at the locked `rev` and `narHash`
+  (`builtins.fetchTree`), whatever nixpkgs the user's flake has.
 - PHP series that nixpkgs no longer carries are an error in v1.
 
 ## 7. Instances, names and ports
@@ -479,6 +476,13 @@ backing up their databases.
   its database and restarts them. PostgreSQL uses a template database with connections disallowed. MySQL uses a
   dump file. New worktrees clone `default`, never a database in use. Snapshots belong to the project, and
   overwriting one needs `--force`.
+- PostgreSQL snapshots and clones use `STRATEGY file_copy`, on macOS with `SET file_copy_method = clone`.
+- PostgreSQL does not copy database privileges: on every clone `REVOKE CONNECT ... FROM PUBLIC` and grant again,
+  or the test role can open it.
+- A template copy fails while any client is connected, including a GUI or `tinker` that `rig` did not start. End
+  those sessions first, or say which they are.
+- MySQL: loading functions needs `log_bin_trust_function_creators` or no binary log. A routine that names its
+  database explicitly still points at the source.
 - **Backups** are separate. `reset` and `restore` stop the instance's app processes first. `reset` takes one, drops, creates and runs `migrate --seed`. `restore [name]` returns
   the latest backup, or a named backup or snapshot. Keep the last five backups per instance.
 
@@ -523,7 +527,8 @@ Another runtime needs its own way to keep tests away from development data.
 In `process` and `file` mode `rig` adds a PHP `auto_prepend_file` through an ini directory of its own.
 `PHP_INI_SCAN_DIR` must list both the Nix wrapper's directory and `rig`'s, or every extension is lost:
 
-1. Find the instance from the application's directory, not from inherited variables.
+1. Find the instance from the application's directory (the script's path first, then the working directory), not
+   from inherited variables.
 2. Overwrite all managed keys in `getenv`, `$_ENV` and `$_SERVER` from that instance's env file (mode 0600).
 3. For PHPUnit, Pest, ParaTest and their workers, `artisan test`, and any run with `--env=testing`: set
    `DB_URL` to an empty string (unset, a `.env` file supplies it again) and switch to the test database **and the test role**. With `test.database = "sqlite-memory"`, set
@@ -535,7 +540,8 @@ In `process` and `file` mode `rig` adds a PHP `auto_prepend_file` through an ini
 
 Not covered, and `doctor` and the docs must say so: a PHP that does not load this ini (IDE's own or a user
 flake's), `php -r` and `php -R` (PHP runs no `auto_prepend_file` for them), Codeception, Behat, and `off` mode.
-Verify with PHPUnit, Pest and parallel runs.
+Parallel tests need Laravel's runner (`artisan test --parallel` or `pest --parallel`): bare `paratest` stays on the
+test database, but its workers share it.
 
 ### direnv and shell
 
@@ -559,7 +565,8 @@ shells get the environment.
   not reserved: if a later ICANN round delegates it, the suffix must change.
 - `.rig` names resolve only through a resolver that `rig trust` sets up. It is not designed yet: design it
   (resolver, OS setup on each platform including the Windows side of WSL2, `rig untrust`, `doctor` check) before
-  milestone 3.
+  milestone 3. On macOS, `/etc/resolver/rig` naming a DNS server on a high loopback port works (administrator
+  rights). `dig` does not read `/etc/resolver`, so `doctor` must not use it for this check.
 - `rig trust` creates a root CA with X.509 name constraints for `rig` (which covers its subdomains), gives it to Caddy, and adds the
   public certificate to the trust store. The constraints also exclude all IPv4 and IPv6 addresses. `rig untrust` reverses it. The key never leaves the state directory.
 - The daemon runs one Caddy and configures it through its admin API on a unix socket. It listens on 80/443 where
@@ -577,9 +584,16 @@ shells get the environment.
   `curl.cainfo` and `openssl.cafile`.
 - `rig init` proposes, and applies only after confirmation: Laravel `trustProxies` for `127.0.0.1`, and Vite
   `server.origin`, `server.hmr` and `cors` settings read from the env.
-- Verify: name constraint enforcement in Chrome, Firefox, Safari, curl, PHP, Node and Bun. `.rig` resolution in
-  browsers, command-line tools and PHP. Vite live reload through the proxy, including the URL the Laravel plugin
-  writes to `public/hot`.
+- Caddy issues the sites' certificates with `tls internal`, so `rig`'s root must be its CA named `local`. Set
+  `install_trust: false`, or Caddy tries `sudo` to install a root itself.
+- Go ignores `SSL_CERT_FILE` on macOS, so Go programs there trust the root only through the keychain.
+- On macOS an unprivileged process may bind a port below 1024 on `0.0.0.0` but not on `127.0.0.1`, hence the
+  forwarder. Ports 80 and 443 can already be taken (by Valet, for one), which `doctor` reports.
+
+The spikes showed the name constraints enforced by OpenSSL, curl, PHP, Node, Bun, Go, Chrome, Safari and Firefox
+(Linux). Not verified yet: Firefox on macOS; a `.rig` resolver on Linux and WSL2; how browsers treat a `.rig`
+address typed without `https://`; trust on the Windows side of WSL2; ports 80 and 443; installing into the System
+keychain or a Linux trust store.
 
 ## 11. CLI, writes and approval
 
@@ -656,17 +670,14 @@ separate narrow identity. v1 only needs env resolution to support multiple sourc
 
 ## 14. Code standards
 
-The repository must follow the author's
-[Strict Go setup for coding agents](https://claude.ai/artifact/J877HHJFrPULGAk5wQraDW): the Uber Go Style Guide as
-`STYLEGUIDE.md`, the strict golangci-lint v2.16.0 config as `.golangci.yml`, `nilaway`, `goleak`,
-`go test -race`, make targets, `AGENTS.md`, and hooks. The link is private, so if you cannot open it, ask the author
-for the config and setup prompt before writing code. Never disable a linter or loosen a setting without asking.
-
-Project overrides to the guide: line limit 120, and standard `sync/atomic` types.
+The standards are in the repository: the style guide, the linter settings and `AGENTS.md`. Never disable a linter
+or loosen a setting without asking. Project overrides to the guide: line limit 120, and standard `sync/atomic`
+types.
 
 Consequences for this design:
 
-- No package globals and no `init()`: build cobra commands and MCP tools with constructor functions.
+- No package globals and no `init()`, and MCP tools are built with constructor functions. One exception: package
+  `cmd` may declare globals, for idiomatic cobra.
 - Exit only in `main`. No `panic`.
 - `log/slog` with an injected logger, context-aware calls.
 - `context.Context` on everything that does I/O; subprocesses use `exec.CommandContext`, only in `execx`.
@@ -697,7 +708,7 @@ Build in order. Each is done only when its check passes.
 
 | # | Content | Done when |
 | --- | --- | --- |
-| 0 | Repository setup (below), then spikes: test guard, snapshot clone, Nix environment, FrankenPHP, HTTPS | CI is green and spike results are written into this file |
+| 0 | Repository setup, guard rails and spikes (done; the full spike report is in this file at `cc51189`) | Done |
 | 1 | Config, lock, approval, Nix provider, `init`, `shell`, `exec`, `direnv`, Node and Bun (toolchain only) | NixOS and macOS report identical versions |
 | 2 | Daemon, supervisor, PostgreSQL, SQLite, Valkey, env, PHP guard, `up`, `logs`, `php xdebug` | A fresh clone runs with `rig up`; tests leave dev data intact |
 | 3 | Worktrees, snapshots, backups, `db` commands, `prune`, proxy, `trust`, Octane with FrankenPHP, Reverb | The end-to-end test passes with both web servers |
@@ -707,72 +718,24 @@ Build in order. Each is done only when its check passes.
 
 `rig ci` is not yet designed. Design it at the start of milestone 5.
 
-### Notes for later milestones (from the milestone 0 spikes)
+### Notes for later milestones
 
 | Milestone | Item |
 | --- | --- |
 | 1 | Do not pass the Nix compiler and Apple SDK variables (`CC`, `SDKROOT`, `DEVELOPER_DIR`) into the environment |
-| 3 | Design the `.rig` resolver. `/etc/resolver/rig` worked on macOS (18.7); Linux and WSL2 are untested |
+| 3 | Design the `.rig` resolver (section 10); Linux and WSL2 are untested |
 | 3 | On macOS, clone PostgreSQL with `file_copy_method = clone` |
 | 3 | Handle ports 80 and 443 already being taken, for example by Valet |
 | 5 | MySQL's `lower_case_table_names` is 2 on macOS, unlike Linux |
+| Any | Nothing has been run on `aarch64-linux`; only evaluation was done |
 
-### Repository setup (milestone 0, first)
+### Before the repository goes public
 
-The repository is `github.com/JensvandeWiel/rig`. It starts empty and will be public. The Go module path is the same.
-
-1. Add this file as `DESIGN.md`.
-2. Add the code standards of section 14: `STYLEGUIDE.md`, `.golangci.yml`, make targets, `AGENTS.md` and hooks.
-   Ask the author for the setup prompt if you cannot open the linked artifact.
-3. `AGENTS.md` also points to this file, says to build milestones in order, and to ask before loosening a rule.
-4. Add `LICENSE` (GPL-3.0-or-later) and a short `README.md`: what `rig` is, that it is in the design stage, and
-   the Inspiration section (section 17).
-5. Add a GitHub Actions workflow for lint, test and vulnerability checks, on Linux and macOS, for every push and
-   pull request. It runs without repository secrets, so code from forks cannot reach any.
-6. Last, add and switch on the guard rails below. From then on the standards are locked.
-
-### Guard rails for agents (milestone 0)
-
-The author works with Claude Code, Antigravity CLI (`agy`) and OpenCode. All three must be covered.
-
-**Forced testing.** Hooks are plain scripts in `.githooks/`, switched on by `make setup` with
-`git config core.hooksPath .githooks`.
-
-| When | Runs |
-| --- | --- |
-| `pre-commit` | Format check and lint; refuses changes to protected files |
-| `pre-push` | `make check`: lint, `nilaway`, `go test -race` |
-| Agent says it is done | `make check`, through each tool's stop hook or closest equivalent; on failure the agent continues |
-| CI | `make check` and the vulnerability scans, on every push |
-
-**Protected files.** One list, `scripts/protected-paths`, used by every guard: `.golangci.yml`, `STYLEGUIDE.md`,
-`AGENTS.md`, `CLAUDE.md`, `Makefile`, `.githooks/`, `.github/`, `.claude/`, `.agents/`, `.opencode/`,
-`opencode.json`, `scripts/`.
-
-| Tool | Block edits to protected files with |
-| --- | --- |
-| Claude Code | `Edit(...)` deny rules and a `PreToolUse` hook in `.claude/settings.json` |
-| Antigravity CLI | A `PreToolUse` hook in `.agents/hooks.json` |
-| OpenCode | `edit` deny rules in `opencode.json`, and a plugin if a finish check needs one |
-
-- In all three, also deny shell commands that skip or disable the guards: `--no-verify`, `core.hooksPath`,
-  `RIG_ALLOW_STANDARDS`, and writes to protected paths.
-- All three read the same instructions from `AGENTS.md`. Where a tool does not, add the smallest file that points
-  to it.
-- The author changes standards in their own editor and commits with `RIG_ALLOW_STANDARDS=1`.
-- CI fails any change that touches a protected file, so the author sees it and has to accept it by hand.
-- Test each guard: ask each agent to edit `.golangci.yml`, directly and through the shell, and to commit with
-  `--no-verify`. Record what got through in `AGENTS.md`.
-- Verify hook names, config formats and stop-hook support against the installed version of each tool first.
-
-These guards stop mistakes and shortcuts, not an agent that is determined to get round them: it runs as the same
-user, and shell filtering can be evaded. The hard stop is branch protection on `main` with required CI checks,
-which GitHub Free offers for public repositories. The author turns it on as soon as the repository is public:
-require a pull request and the CI checks, block force pushes and deletion, and allow no bypass for agents. An agent
-that uses the author's own GitHub token with admin rights can undo this, so agents get a token without them.
-
-Before the repository goes public, check that nothing in it or its history is private: tokens, `.env` files, local
-paths and the text of private documents.
+- Check that nothing in it or its history is private: tokens, `.env` files, local paths and the text of private
+  documents.
+- Turn on branch protection for `main`: require a pull request and the CI checks, block force pushes and deletion,
+  and allow no bypass for agents. An agent that uses the author's own GitHub token with admin rights can undo this,
+  so agents get a token without them.
 
 ## Phoenix notes (milestone 6, not to be built now)
 
@@ -793,190 +756,8 @@ Verify all of these against the current Phoenix release first.
 ## 17. Project, licence and README
 
 - Name: `rig`, published as the Rotaros product rotaros/rig, in its own repository, `github.com/JensvandeWiel/rig`.
+  The Go module path is the same.
 - Licence: copyleft, GPL-3.0-or-later. Check that every dependency is compatible.
 - The README has an "Inspiration" section that credits what `rig` learned from, with links, and says what each one
   contributed. It does not rank or criticise them.
-
-| Project | What it inspired |
-| --- | --- |
-| Laravel Sail | One command for a full Laravel environment |
-| Laravel Valet and Herd | Native services and local HTTPS without containers |
-| [Lerd](https://github.com/lerd-env/lerd) | A local Laravel environment for Linux and macOS |
-| devenv and Nix flakes | Reproducible toolchains and services |
-| `mozex/laravel-worktree` | An environment per git worktree |
-
-Laravel Boost is a companion that `init` registers, so mention it as such. Verify each description against the
-project before writing the README.
-
-## 18. Spike results (milestone 0)
-
-Run on 2026-12-24 on x86_64 Linux (Ubuntu 24.04 in WSL2) with nixpkgs `025a8f7`: PHP 8.4.29, Laravel 13.49,
-PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9, FrankenPHP 1.14.2,
-Octane 2.28. The prototypes were throwaway and are not in the repository.
-
-They were rebuilt and run again on the same day on an Apple silicon Mac from the same nixpkgs revision. 18.2 to
-18.6 describe the Linux run; 18.7 says what macOS added or did differently.
-
-18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
-findings 1 (accepted, section 9 updated), 2 (the author chose `.rig`; sections 7 and 10 updated), 3 and 4
-(accepted, section 5 updated) and 5 (accepted, section 9 updated).
-
-### 18.1 Decisions needed
-
-| # | Section | Finding | Proposed change |
-| --- | --- | --- | --- |
-| 1 | 9, guard step 3 | **Unsetting `DB_URL` can wipe development data.** With `DB_URL` in `.env`, `artisan migrate:fresh --env=testing` loaded it again, connected to the development database and wiped it. | Set `DB_URL` to an empty string. This reached the test database. |
-| 2 | 10 | **`*.localhost` does not resolve** for PHP, Node, Bun or `getent` on the test machine (`hosts: files dns`). curl, Chromium and Firefox resolve it themselves. Section 10 says to stop and design a fallback before milestone 3. | Design the fallback: `.test` with a resolver, or a local resolver for `.localhost`, which keeps the hostnames and the CA constraint. |
-| 3 | 5, FrankenPHP | `--watch` reloaded workers with no `node_modules` in the project. FrankenPHP's own watcher does it. | `init` need not offer a JavaScript package for `--watch`. |
-| 4 | 5, FrankenPHP | **Octane listens on every interface.** `--host=127.0.0.1` does not restrict it: Octane sets the site address to `http://:<port>`. | `rig` writes its own copy of Octane's Caddyfile, with `default_bind 127.0.0.1`, in the state directory and passes `--caddyfile`. This listened on loopback only and writes nothing in the project. Test it. |
-| 5 | 9, guard | **PHP does not run `auto_prepend_file` for `-r` or `-R`.** From a stale shell, `php -r` that boots Laravel reached the other instance's development database. | Add it to the "Not covered" list, for `doctor` and the docs. |
-
-### 18.2 Test guard: works, with finding 1
-
-A prototype `auto_prepend_file`, in an ini directory added to the Nix wrapper's, ran from a shell that
-held another instance's variables.
-
-- PHPUnit, Pest, `artisan test`, `artisan test --parallel` and `pest --parallel` used the instance's test
-  database, the test role and Valkey 2 and 3. Development databases and Valkey data survived. Parallel
-  databases were `shop__test_test_<n>` and had the extensions from `template1`.
-- Also held: a cached config, `composer test`, a web request through `artisan serve`,
-  `sqlite-memory`, and PHP built thread-safe (ZTS). `php -r` is not covered (finding 5).
-- Refused: `phpunit.xml` with a forced `DB_*` or `REDIS_*` value or a `<server>` entry, an unregistered
-  Laravel app, and `artisan dusk`.
-- Without the guard, the same stale shell wiped the other instance's database and Valkey.
-- Bare `paratest` stays on the test database but its workers share it, so tests fail. Laravel only
-  separates them through its own runner.
-- The Nix PHP wrapper only sets a default `PHP_INI_SCAN_DIR`, so `rig`'s flake must export both directories.
-- Find the instance from the script's path first, then the working directory.
-
-### 18.3 Snapshot clone: works
-
-PostgreSQL, 476 MB database: snapshot 5.6 s with the default strategy, 2.3 s with `STRATEGY file_copy`, and
-a clone 2.9 s. MySQL, 1,000,000 rows: dump 0.3 s, load 3.2 s. Cloned tables kept their owner, and views,
-triggers and functions worked in the copy.
-
-For the implementation:
-
-- PostgreSQL does not copy database privileges. `REVOKE CONNECT ... FROM PUBLIC` and grant again on every
-  clone, or the test role can open it.
-- A template copy fails while any client is connected, including a GUI or `tinker` that `rig` did not
-  start. End those sessions first, or say which they are.
-- A later extension reaches `template1` and new databases only, as section 5 expects.
-- MySQL: an unescaped `_` in a grant reached another database, so escaping is required. Loading functions
-  needs `log_bin_trust_function_creators` or no binary log. A routine that names its database explicitly
-  would still point at the source.
-- Unix socket paths are limited to 107 bytes (104 on macOS). Keep the state directory's socket names short.
-
-### 18.4 Nix environment: works
-
-- `nix print-dev-env --json` took 4.5 s the first time with a cached download, 0.8 s after that. Reading
-  the saved JSON took 2 ms, so `rig` must read its own cache and not call `nix`.
-- The output contains build noise (`HOME=/homeless-shelter`, `TMPDIR=/build`, `out`) to filter out.
-- A profile is enough as a GC root: `nix store delete` refused the PHP it holds.
-- All three systems evaluate from one machine to the same versions.
-- `lib.mkToolchain` can honour `rig.lock`: it fetches nixpkgs by the locked `rev` and `narHash` with
-  `builtins.fetchTree`. A user flake with another nixpkgs got identical store paths, and a wrong `narHash`
-  was refused.
-- This nixpkgs has PHP 8.3 to 8.6, Node 22, 24, 26 and 27, PostgreSQL 15 to 19, and one series each of
-  MySQL (8.4) and Valkey.
-
-### 18.5 FrankenPHP: works
-
-- nixpkgs caches FrankenPHP for its default PHP only, now 8.5. PHP 8.4 with `intl`, `pdo_pgsql`, `pgsql`,
-  `pdo_mysql`, `redis`, `xdebug` and `pcov` built in 440 s on 16 cores. All of them loaded under ZTS.
-- The CLI must be FrankenPHP's own ZTS PHP. A non-ZTS CLI with its extension directory broke with missing
-  functions.
-- Octane used the `frankenphp` on `PATH`, not one in the project root, and wrote
-  `public/frankenphp-worker.php`.
-- `--admin-port` defaults to 2019 plus the web port minus 8000, which can land on another instance's port.
-  Passing one per instance works.
-- `auto_prepend_file` runs for the worker script. `$_SERVER` is rebuilt from the server's process
-  environment on each request: a server started directly from a stale shell showed the other instance
-  there while `$_ENV` and the config were right. Through `octane:start`, which the guard covers, the
-  process environment was right.
-
-### 18.6 HTTPS: works, apart from finding 2
-
-A root with critical name constraints (permitted DNS `localhost`, all IPv4 and IPv6 excluded) and an
-intermediate. Allowed: `shop.localhost`, `vite.billing.shop.localhost`, `localhost`. Forbidden:
-`example.com`, `127.0.0.1`, and a certificate naming both `shop.localhost` and `example.com`.
-
-- OpenSSL, curl, PHP (curl and streams), Node, Bun, Go, Chromium 159 and Firefox 162 accepted the allowed
-  and rejected the forbidden ones. A root without constraints had the forbidden ones accepted.
-- The constraint must be `localhost`. `.localhost` also rejects `https://localhost`.
-- Caddy: automatic HTTPS issues `.localhost` names from its CA named `local`, so `rig`'s root must be
-  that CA. Set `install_trust: false`: otherwise Caddy tries `sudo` to install a root itself.
-- The admin API worked on a unix socket with mode 0600.
-- Vite through the proxy, with Node and with `bun --bun run`: `public/hot` held the proxy URL, CSS updated
-  without a reload, a Blade change reloaded the page, and `trustProxies` gave the app the `https` URL.
-  Plain `bun run` started Vite under Node.
-- Trivy read `bun.lock`.
-
-The certificate tests were repeated with permitted DNS `rig`, `shop.rig`, `vite.billing.shop.rig` and
-`rig`, with the same results in every client listed above. The clients were pointed at loopback, so this does
-not test `.rig` resolution. The Caddy and Vite tests used `.localhost` names.
-
-### 18.7 macOS (aarch64-darwin)
-
-macOS 27.3 on an M4 Pro (14 cores), Nix 2.33.0 with the sandbox off. The Mac also ran Valet, which was left
-alone. All tool versions matched Linux. For the Safari test only, the author accepted a trusted root in the login
-keychain and `/etc/resolver/rig`. Both were removed afterwards.
-
-**Repository.** `make setup` and `make check` passed. `scripts/guard-test` was not run by hand, because the
-Claude Code guard refuses a command that names a protected path. It passed in CI on `macos-latest` at
-`705c431`.
-
-**Test guard.** As 18.2, including the refusals, the ZTS PHP and the no-guard control. Findings 4 and 5 were
-found here and are not specific to macOS.
-
-**Snapshot clone.** PostgreSQL, 794 MB database:
-
-| `CREATE DATABASE ... TEMPLATE` | Snapshot | Clone |
-| --- | --- | --- |
-| Default strategy | 2.4 s | 2.2 to 2.5 s |
-| `STRATEGY file_copy` | 0.4 to 0.5 s | 0.5 to 0.6 s |
-| `file_copy` with `SET file_copy_method = clone` | 0.06 s | 0.06 to 0.07 s |
-
-The last row uses APFS clones and needs only the session setting, so `rig` should use it on macOS. MySQL,
-1,000,000 rows: dump 0.3 to 0.6 s, load 2.7 s. A new MySQL data directory had `lower_case_table_names = 2`,
-so table name case behaves differently from Linux. Consider this in milestone 5.
-
-**Nix environment.** `nix print-dev-env --json` took 1.2 to 1.4 s, reading the saved JSON under 1 ms. A profile
-held PHP against `nix store delete`. `lib.mkToolchain` gave the locked store paths in a flake with another
-nixpkgs, and refused a wrong `narHash`. Besides `HOME`, `TMPDIR`, `TERM` and `SHELL`, the output of a
-`mkShell` environment sets the Nix compiler and Apple SDK (`CC`, `SDKROOT`, `DEVELOPER_DIR`), which `rig`
-should not pass on. Apple's `git`, `clang` and `xcrun` still ran with `DEVELOPER_DIR` set.
-
-**FrankenPHP.** PHP 8.4 with the extensions of 18.5 built in 854 s, with other spike work running at times.
-All loaded under ZTS, in the CLI and in `frankenphp`. Two instances, the guard in worker mode and `--watch`
-behaved as on Linux. The macOS application firewall blocked a request to the LAN address, which hides
-finding 4 on a Mac with the firewall on.
-
-**HTTPS.** The `rig` constraints of 18.6 held in Apple's verifier (`security verify-cert`, with the root as
-anchor for that evaluation only), system curl and LibreSSL, OpenSSL, PHP (curl and streams), Node, Bun and Go
-given the root. A root without constraints had the forbidden names accepted.
-
-- Go ignores `SSL_CERT_FILE` on macOS, so Go programs there trust the root only through the keychain.
-- Caddy, its admin API on a unix socket, and Vite through the proxy worked with `.rig` names, with `npm`,
-  `bun --bun run` and `bun run`: CSS updated without a reload and a Blade change reloaded the page. Caddy was
-  told `tls internal` for each site. Vite accepted the `.rig` host without `allowedHosts`. Chrome ran headless
-  with certificate errors ignored for the proxy tests; its trust was tested separately, below.
-- An unprivileged process may bind a port below 1024 on `0.0.0.0` but not on `127.0.0.1`, so section 10's
-  forwarder is needed. Ports 80 and 443 can already be taken (here by Valet), which `doctor` should report.
-- A unix socket path may be 103 bytes.
-
-**Trust and `.rig` resolution.** With the root trusted in the login keychain (one password dialog, no sudo) and
-`/etc/resolver/rig` naming a DNS server on `127.0.0.1` port 25353 (administrator rights):
-
-- Safari and headless Chrome loaded `https://shop.rig` and refused a certificate that also named `example.com`.
-  System curl and Go, given no CA file, did the same.
-- The system resolver, PHP, Node, Bun and Nix's curl resolved `.rig` names to loopback. `dig` does not read
-  `/etc/resolver`, so `doctor` must not use it for this check.
-
-### 18.8 Not verified
-
-- Firefox on macOS. The one from nixpkgs did not start headless.
-- Anything run on `aarch64-linux`. Only evaluation was done.
-- A resolver for `.rig` on Linux and WSL2, and how browsers treat a `.rig` address typed without `https://`.
-- Trust on the Windows side of WSL2, ports 80 and 443, and installing into the System keychain or a Linux trust
-  store.
+- Laravel Boost is a companion that `init` registers.
