@@ -520,8 +520,8 @@ In `process` and `file` mode `rig` adds a PHP `auto_prepend_file` through an ini
 
 1. Find the instance from the application's directory, not from inherited variables.
 2. Overwrite all managed keys in `getenv`, `$_ENV` and `$_SERVER` from that instance's env file (mode 0600).
-3. For PHPUnit, Pest, ParaTest and their workers, `artisan test`, and any run with `--env=testing`: unset
-   `DB_URL` and switch to the test database **and the test role**. With `test.database = "sqlite-memory"`, set
+3. For PHPUnit, Pest, ParaTest and their workers, `artisan test`, and any run with `--env=testing`: set
+   `DB_URL` to an empty string (unset, a `.env` file supplies it again) and switch to the test database **and the test role**. With `test.database = "sqlite-memory"`, set
    `DB_CONNECTION=sqlite` and `DB_DATABASE=:memory:` instead. Also switch to the test Valkey databases, set
    `MAIL_MAILER=array`, and point `APP_CONFIG_CACHE` at a nonexistent per-instance path, so a cached config
    cannot send tests to development data. Fail if `phpunit.xml` forces a `DB_*` or `REDIS_*` value (`force`, or
@@ -793,7 +793,8 @@ Run on 2026-12-24 on x86_64 Linux (Ubuntu 24.04 in WSL2) with nixpkgs `025a8f7`:
 PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9, FrankenPHP 1.14.2,
 Octane 2.28. The prototypes were throwaway and are not in the repository.
 
-**The requirements above are unchanged.** 18.1 lists what needs the author's decision.
+18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
+finding 1 (accepted, section 9 updated).
 
 ### 18.1 Decisions needed
 
