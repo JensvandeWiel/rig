@@ -798,9 +798,6 @@ Run on 2026-12-24 on x86_64 Linux (Ubuntu 24.04 in WSL2) with nixpkgs `025a8f7`:
 PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9, FrankenPHP 1.14.2,
 Octane 2.28. The prototypes were throwaway and are not in the repository.
 
-18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
-findings 1 (accepted, section 9 updated) and 2 (the author chose `.rig`; sections 7 and 10 updated).
-
 ### 18.1 Decisions needed
 
 | # | Section | Finding | Proposed change |
@@ -808,6 +805,8 @@ findings 1 (accepted, section 9 updated) and 2 (the author chose `.rig`; section
 | 1 | 9, guard step 3 | **Unsetting `DB_URL` can wipe development data.** With `DB_URL` in `.env`, `artisan migrate:fresh --env=testing` loaded it again, connected to the development database and wiped it. | Set `DB_URL` to an empty string. This reached the test database. |
 | 2 | 10 | **`*.localhost` does not resolve** for PHP, Node, Bun or `getent` on the test machine (`hosts: files dns`). curl, Chromium and Firefox resolve it themselves. Section 10 says to stop and design a fallback before milestone 3. | Design the fallback: `.test` with a resolver, or a local resolver for `.localhost`, which keeps the hostnames and the CA constraint. |
 | 3 | 5, FrankenPHP | `--watch` reloaded workers with no `node_modules` in the project. FrankenPHP's own watcher does it. | `init` need not offer a JavaScript package for `--watch`. |
+| 4 | 5, FrankenPHP | **Octane listens on every interface.** `--host=127.0.0.1` does not restrict it: Octane sets the site address to `http://:<port>`. | `rig` writes its own copy of Octane's Caddyfile, with `default_bind 127.0.0.1`, in the state directory and passes `--caddyfile`. This listened on loopback only and writes nothing in the project. Test it. |
+| 5 | 9, guard | **PHP does not run `auto_prepend_file` for `-r` or `-R`.** From a stale shell, `php -r` that boots Laravel reached the other instance's development database. | Add it to the "Not covered" list, for `doctor` and the docs. |
 
 ### 18.2 Test guard: works, with finding 1
 
@@ -817,8 +816,8 @@ held another instance's variables.
 - PHPUnit, Pest, `artisan test`, `artisan test --parallel` and `pest --parallel` used the instance's test
   database, the test role and Valkey 2 and 3. Development databases and Valkey data survived. Parallel
   databases were `shop__test_test_<n>` and had the extensions from `template1`.
-- Also held: a cached config, `composer test`, `php -r`, a web request through `artisan serve`,
-  `sqlite-memory`, and PHP built thread-safe (ZTS).
+- Also held: a cached config, `composer test`, a web request through `artisan serve`,
+  `sqlite-memory`, and PHP built thread-safe (ZTS). `php -r` is not covered (finding 5).
 - Refused: `phpunit.xml` with a forced `DB_*` or `REDIS_*` value or a `<server>` entry, an unregistered
   Laravel app, and `artisan dusk`.
 - Without the guard, the same stale shell wiped the other instance's database and Valkey.
@@ -866,7 +865,8 @@ For the implementation:
   functions.
 - Octane used the `frankenphp` on `PATH`, not one in the project root, and wrote
   `public/frankenphp-worker.php`.
-- `--admin-port` defaults to 2019 and a second instance fails on it. Passing one per instance works.
+- `--admin-port` defaults to 2019 plus the web port minus 8000, which can land on another instance's port.
+  Passing one per instance works.
 - `auto_prepend_file` runs for the worker script. `$_SERVER` is rebuilt from the server's process
   environment on each request: a server started directly from a stale shell showed the other instance
   there while `$_ENV` and the config were right. Through `octane:start`, which the guard covers, the
