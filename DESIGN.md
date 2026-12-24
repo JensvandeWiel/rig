@@ -26,7 +26,7 @@ work in parallel on one machine. It replaces Laravel Sail for the author, with n
 | Item | Status |
 | --- | --- |
 | Creating new projects | Never. The official Laravel installer does that. |
-| GUI | Never |
+| GUI | Not planned |
 | Docker or other containers | Not planned |
 | Sail migration or import | Not now |
 | Native Windows services | Not planned |

@@ -475,6 +475,9 @@ linters:
       - text: 'comment on exported \S+ \S+ should be of the form ".+"'
         source: '// ?(nolint|TODO)'
         linters: [ revive, staticcheck ]
+      # Project: package cmd may declare globals, for idiomatic cobra.
+      - path: '^cmd/[^/]+\.go$'
+        linters: [ gochecknoglobals ]
       - path: '_test\.go'
         linters:
           - bodyclose
