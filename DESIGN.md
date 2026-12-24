@@ -786,3 +786,106 @@ Verify all of these against the current Phoenix release first.
 
 Laravel Boost is a companion that `init` registers, so mention it as such. Verify each description against the
 project before writing the README.
+
+## 18. Spike results (milestone 0)
+
+Run on 2026-12-24 on x86_64 Linux (Ubuntu 24.04 in WSL2) with nixpkgs `025a8f7`: PHP 8.4.29, Laravel 13.49,
+PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9, FrankenPHP 1.14.2,
+Octane 2.28. The prototypes were throwaway and are not in the repository.
+
+**The requirements above are unchanged.** 18.1 lists what needs the author's decision.
+
+### 18.1 Decisions needed
+
+| # | Section | Finding | Proposed change |
+| --- | --- | --- | --- |
+| 1 | 9, guard step 3 | **Unsetting `DB_URL` can wipe development data.** With `DB_URL` in `.env`, `artisan migrate:fresh --env=testing` loaded it again, connected to the development database and wiped it. | Set `DB_URL` to an empty string. This reached the test database. |
+| 2 | 10 | **`*.localhost` does not resolve** for PHP, Node, Bun or `getent` on the test machine (`hosts: files dns`). curl, Chromium and Firefox resolve it themselves. Section 10 says to stop and design a fallback before milestone 3. | Design the fallback: `.test` with a resolver, or a local resolver for `.localhost`, which keeps the hostnames and the CA constraint. |
+| 3 | 5, FrankenPHP | `--watch` reloaded workers with no `node_modules` in the project. FrankenPHP's own watcher does it. | `init` need not offer a JavaScript package for `--watch`. |
+
+### 18.2 Test guard: works, with finding 1
+
+A prototype `auto_prepend_file`, in an ini directory added to the Nix wrapper's, ran from a shell that
+held another instance's variables.
+
+- PHPUnit, Pest, `artisan test`, `artisan test --parallel` and `pest --parallel` used the instance's test
+  database, the test role and Valkey 2 and 3. Development databases and Valkey data survived. Parallel
+  databases were `shop__test_test_<n>` and had the extensions from `template1`.
+- Also held: a cached config, `composer test`, `php -r`, a web request through `artisan serve`,
+  `sqlite-memory`, and PHP built thread-safe (ZTS).
+- Refused: `phpunit.xml` with a forced `DB_*` or `REDIS_*` value or a `<server>` entry, an unregistered
+  Laravel app, and `artisan dusk`.
+- Without the guard, the same stale shell wiped the other instance's database and Valkey.
+- Bare `paratest` stays on the test database but its workers share it, so tests fail. Laravel only
+  separates them through its own runner.
+- The Nix PHP wrapper only sets a default `PHP_INI_SCAN_DIR`, so `rig`'s flake must export both directories.
+- Find the instance from the script's path first, then the working directory.
+
+### 18.3 Snapshot clone: works
+
+PostgreSQL, 476 MB database: snapshot 5.6 s with the default strategy, 2.3 s with `STRATEGY file_copy`, and
+a clone 2.9 s. MySQL, 1,000,000 rows: dump 0.3 s, load 3.2 s. Cloned tables kept their owner, and views,
+triggers and functions worked in the copy.
+
+For the implementation:
+
+- PostgreSQL does not copy database privileges. `REVOKE CONNECT ... FROM PUBLIC` and grant again on every
+  clone, or the test role can open it.
+- A template copy fails while any client is connected, including a GUI or `tinker` that `rig` did not
+  start. End those sessions first, or say which they are.
+- A later extension reaches `template1` and new databases only, as section 5 expects.
+- MySQL: an unescaped `_` in a grant reached another database, so escaping is required. Loading functions
+  needs `log_bin_trust_function_creators` or no binary log. A routine that names its database explicitly
+  would still point at the source.
+- Unix socket paths are limited to 107 bytes (104 on macOS). Keep the state directory's socket names short.
+
+### 18.4 Nix environment: works
+
+- `nix print-dev-env --json` took 4.5 s the first time with a cached download, 0.8 s after that. Reading
+  the saved JSON took 2 ms, so `rig` must read its own cache and not call `nix`.
+- The output contains build noise (`HOME=/homeless-shelter`, `TMPDIR=/build`, `out`) to filter out.
+- A profile is enough as a GC root: `nix store delete` refused the PHP it holds.
+- All three systems evaluate from one machine to the same versions.
+- `lib.mkToolchain` can honour `rig.lock`: it fetches nixpkgs by the locked `rev` and `narHash` with
+  `builtins.fetchTree`. A user flake with another nixpkgs got identical store paths, and a wrong `narHash`
+  was refused.
+- This nixpkgs has PHP 8.3 to 8.6, Node 22, 24, 26 and 27, PostgreSQL 15 to 19, and one series each of
+  MySQL (8.4) and Valkey.
+
+### 18.5 FrankenPHP: works
+
+- nixpkgs caches FrankenPHP for its default PHP only, now 8.5. PHP 8.4 with `intl`, `pdo_pgsql`, `pgsql`,
+  `pdo_mysql`, `redis`, `xdebug` and `pcov` built in 440 s on 16 cores. All of them loaded under ZTS.
+- The CLI must be FrankenPHP's own ZTS PHP. A non-ZTS CLI with its extension directory broke with missing
+  functions.
+- Octane used the `frankenphp` on `PATH`, not one in the project root, and wrote
+  `public/frankenphp-worker.php`.
+- `--admin-port` defaults to 2019 and a second instance fails on it. Passing one per instance works.
+- `auto_prepend_file` runs for the worker script. `$_SERVER` is rebuilt from the server's process
+  environment on each request: a server started directly from a stale shell showed the other instance
+  there while `$_ENV` and the config were right. Through `octane:start`, which the guard covers, the
+  process environment was right.
+
+### 18.6 HTTPS: works, apart from finding 2
+
+A root with critical name constraints (permitted DNS `localhost`, all IPv4 and IPv6 excluded) and an
+intermediate. Allowed: `shop.localhost`, `vite.billing.shop.localhost`, `localhost`. Forbidden:
+`example.com`, `127.0.0.1`, and a certificate naming both `shop.localhost` and `example.com`.
+
+- OpenSSL, curl, PHP (curl and streams), Node, Bun, Go, Chromium 159 and Firefox 162 accepted the allowed
+  and rejected the forbidden ones. A root without constraints had the forbidden ones accepted.
+- The constraint must be `localhost`. `.localhost` also rejects `https://localhost`.
+- Caddy: automatic HTTPS issues `.localhost` names from its CA named `local`, so `rig`'s root must be
+  that CA. Set `install_trust: false`: otherwise Caddy tries `sudo` to install a root itself.
+- The admin API worked on a unix socket with mode 0600.
+- Vite through the proxy, with Node and with `bun --bun run`: `public/hot` held the proxy URL, CSS updated
+  without a reload, a Blade change reloaded the page, and `trustProxies` gave the app the `https` URL.
+  Plain `bun run` started Vite under Node.
+- Trivy read `bun.lock`.
+
+### 18.7 Not verified
+
+- Safari: trust, name constraints and `*.localhost` resolution. Needs a Mac.
+- Anything run on macOS or `aarch64-linux`. Only evaluation and dry runs were done.
+- `*.localhost` resolution on NixOS and on Linux with `systemd-resolved` in `nsswitch.conf`.
+- Trust on the Windows side of WSL2, ports 80 and 443, and installing into any real trust store.
