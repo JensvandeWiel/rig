@@ -1,0 +1,11 @@
+{
+  "rig-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "../scripts/hook-agy pre", "timeout": 120 }]
+      }
+    ],
+    "Stop": [{ "type": "command", "command": "../scripts/hook-agy stop", "timeout": 600 }]
+  }
+}
