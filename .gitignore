@@ -1,0 +1,8 @@
+/bin/
+/result
+/result-*
+.direnv/
+.env
+.env.*
+*.test
+*.out
