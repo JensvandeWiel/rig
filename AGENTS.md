@@ -24,7 +24,8 @@ Read these before changing anything:
 - Every goroutine has an owner that can stop it and wait for it. No
   fire-and-forget.
 - Prefix unexported package-level variables and constants with `_`, except error
-  values, which start with `err`.
+  values, which start with `err`. Package `cmd` needs no prefix and may use
+  `init()`, for idiomatic cobra.
 - Every package with tests calls `goleak.VerifyTestMain`.
 - Tests live in `_test` packages and run in parallel where they can.
 - `internal/core` imports no other `internal` package.
