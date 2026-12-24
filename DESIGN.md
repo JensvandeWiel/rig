@@ -707,6 +707,16 @@ Build in order. Each is done only when its check passes.
 
 `rig ci` is not yet designed. Design it at the start of milestone 5.
 
+### Notes for later milestones (from the milestone 0 spikes)
+
+| Milestone | Item |
+| --- | --- |
+| 1 | Do not pass the Nix compiler and Apple SDK variables (`CC`, `SDKROOT`, `DEVELOPER_DIR`) into the environment |
+| 3 | Design the `.rig` resolver. `/etc/resolver/rig` worked on macOS (18.7); Linux and WSL2 are untested |
+| 3 | On macOS, clone PostgreSQL with `file_copy_method = clone` |
+| 3 | Handle ports 80 and 443 already being taken, for example by Valet |
+| 5 | MySQL's `lower_case_table_names` is 2 on macOS, unlike Linux |
+
 ### Repository setup (milestone 0, first)
 
 The repository is `github.com/JensvandeWiel/rig`. It starts empty and will be public. The Go module path is the same.
