@@ -685,8 +685,8 @@ types.
 
 Consequences for this design:
 
-- No package globals and no `init()`, and MCP tools are built with constructor functions. One exception: package
-  `cmd` may declare globals, for idiomatic cobra.
+- No package globals and no `init()`, and MCP tools are built with constructor functions. One exception, for idiomatic
+  cobra: package `cmd` may declare globals, without the `_` prefix, and use `init()`.
 - Exit only in `main`. No `panic`.
 - `log/slog` with an injected logger, context-aware calls.
 - `context.Context` on everything that does I/O; subprocesses use `exec.CommandContext`, only in `execx`.
