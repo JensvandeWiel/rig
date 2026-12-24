@@ -597,13 +597,15 @@ Measured on WSL2 with NAT networking:
 - Windows NRPT rules and hosts entries also apply inside WSL.
 - A port can be bound in WSL while a Windows process holds it. Windows clients then reach the Windows one, so
   `doctor` checks both sides. A taken privileged port reports "permission denied", not "address in use".
+- With `net.ipv4.ip_unprivileged_port_start=80`, an unprivileged server on WSL's `127.0.0.1:80` and `:443` is
+  reached from Windows through `localhost`. Windows then listens on loopback only.
 - Windows enforces the name constraints. With the root in the current user's store (no elevation; adding and
   removing it each show a dialog), Chrome loaded `https://shop.rig` through a hosts entry and refused a certificate
   that also named `example.com`.
 
 The spikes showed the name constraints enforced by OpenSSL, curl, PHP, Node, Bun, Go, Chrome, Safari and Firefox
 (Linux). Not verified yet: Firefox on macOS; a `.rig` resolver on Linux and WSL2; how browsers treat a `.rig`
-address typed without `https://`; Edge and Firefox on Windows; ports 80 and 443; installing into the System
+address typed without `https://`; Edge and Firefox on Windows; the port forwarder on macOS; installing into the System
 keychain or a Linux trust store.
 
 ## 11. CLI, writes and approval
