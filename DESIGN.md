@@ -359,8 +359,9 @@ With `php.server = "frankenphp"` the `web` process is `php artisan octane:start 
 - **Project write.** `octane:start` creates `public/frankenphp-worker.php` if missing (see section 11).
 - **Ports.** FrankenPHP has an admin endpoint that defaults to 2019. Give every instance its own
   (`PORT_SERVER_ADMIN`, passed as `--admin-port`), and its own `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
-- **Code changes.** Workers keep code in memory. The dev command uses `--watch`, which needs a JavaScript package
-  in the project; `init` offers to add it. `rig` restarts `web` after `.env`, `rig.local.toml` or lock changes.
+- **Code changes.** Workers keep code in memory. The dev command uses `--watch`. It needs no JavaScript package in
+  the project, because FrankenPHP has its own watcher (18.1, finding 3). `rig` restarts `web` after `.env`,
+  `rig.local.toml` or lock changes.
 - **Guard.** `$_SERVER` is reset between requests in worker mode, and `$_ENV` is not. The values must therefore
   be right in the server's process environment, not only patched by the prepend file. Spike: does
   `auto_prepend_file` run for the worker script, and does `octane:start` from a stale shell still reach the
@@ -807,8 +808,8 @@ They were rebuilt and run again on the same day on an Apple silicon Mac from the
 18.6 describe the Linux run; 18.7 says what macOS added or did differently.
 
 18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
-findings 1 (accepted, section 9 updated), 2 (the author chose `.rig`; sections 7 and 10 updated), 4 (accepted,
-section 5 updated) and 5 (accepted, section 9 updated).
+findings 1 (accepted, section 9 updated), 2 (the author chose `.rig`; sections 7 and 10 updated), 3 and 4
+(accepted, section 5 updated) and 5 (accepted, section 9 updated).
 
 ### 18.1 Decisions needed
 
