@@ -62,6 +62,16 @@
       "effect": "deny"
     },
     {
+      "action": "edit",
+      "resource": "flake.nix",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "flake.lock",
+      "effect": "deny"
+    },
+    {
       "action": "shell",
       "resource": "*--no-verify*",
       "effect": "deny"

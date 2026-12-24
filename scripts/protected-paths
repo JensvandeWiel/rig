@@ -10,3 +10,5 @@ Makefile
 .opencode/
 opencode.json
 scripts/
+flake.nix
+flake.lock

@@ -13,6 +13,8 @@
       "Edit(/.opencode/**)",
       "Edit(/opencode.json)",
       "Edit(/scripts/**)",
+      "Edit(/flake.nix)",
+      "Edit(/flake.lock)",
       "Bash(git commit --no-verify*)",
       "Bash(git push --no-verify*)",
       "Bash(git config core.hooksPath*)"
