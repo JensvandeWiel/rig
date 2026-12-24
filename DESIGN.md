@@ -385,8 +385,8 @@ The slug is fixed at creation, even if the branch changes. A detached HEAD takes
 | Thing | Main checkout | Worktree for `feature/billing` |
 | --- | --- | --- |
 | Slug | none | `billing` |
-| Web | `https://shop.localhost` | `https://billing.shop.localhost` |
-| Vite | `https://vite.shop.localhost` | `https://vite.billing.shop.localhost` |
+| Web | `https://shop.rig` | `https://billing.shop.rig` |
+| Vite | `https://vite.shop.rig` | `https://vite.billing.shop.rig` |
 | Database | `shop` | `shop__billing` |
 | Test database | `shop__test` | `shop__billing__test` |
 
@@ -548,7 +548,13 @@ shells get the environment.
 
 ## 10. HTTPS
 
-- `rig trust` creates a root CA with X.509 name constraints for `.localhost`, gives it to Caddy, and adds the
+- Hostnames end in `.rig`. The suffix is defined in one place in the code, so it can later become a machine
+  setting; changing it means a new root CA, new resolver setup and new hostnames for existing instances. `.rig` is
+  not reserved: if a later ICANN round delegates it, the suffix must change.
+- `.rig` names resolve only through a resolver that `rig trust` sets up. It is not designed yet: design it
+  (resolver, OS setup on each platform including the Windows side of WSL2, `rig untrust`, `doctor` check) before
+  milestone 3.
+- `rig trust` creates a root CA with X.509 name constraints for `rig` (which covers its subdomains), gives it to Caddy, and adds the
   public certificate to the trust store. The constraints also exclude all IPv4 and IPv6 addresses. `rig untrust` reverses it. The key never leaves the state directory.
 - The daemon runs one Caddy and configures it through its admin API on a unix socket. It listens on 80/443 where
   allowed, otherwise on high ports behind a forwarder.
@@ -565,9 +571,8 @@ shells get the environment.
   `curl.cainfo` and `openssl.cafile`.
 - `rig init` proposes, and applies only after confirmation: Laravel `trustProxies` for `127.0.0.1`, and Vite
   `server.origin`, `server.hmr` and `cors` settings read from the env.
-- Verify: name constraint enforcement in Chrome, Firefox, Safari, curl, PHP, Node and Bun. `*.localhost` resolution in
-  Safari, command-line tools and PHP. If resolution fails, stop and design a `.test` fallback (resolver, OS setup,
-  CA constraint) before milestone 3. Vite live reload through the proxy, including the URL the Laravel plugin
+- Verify: name constraint enforcement in Chrome, Firefox, Safari, curl, PHP, Node and Bun. `.rig` resolution in
+  browsers, command-line tools and PHP. Vite live reload through the proxy, including the URL the Laravel plugin
   writes to `public/hot`.
 
 ## 11. CLI, writes and approval
@@ -794,7 +799,7 @@ PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9,
 Octane 2.28. The prototypes were throwaway and are not in the repository.
 
 18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
-finding 1 (accepted, section 9 updated).
+findings 1 (accepted, section 9 updated) and 2 (the author chose `.rig`; sections 7 and 10 updated).
 
 ### 18.1 Decisions needed
 
@@ -884,9 +889,13 @@ intermediate. Allowed: `shop.localhost`, `vite.billing.shop.localhost`, `localho
   Plain `bun run` started Vite under Node.
 - Trivy read `bun.lock`.
 
+The certificate tests were repeated with permitted DNS `rig`, `shop.rig`, `vite.billing.shop.rig` and
+`rig`, with the same results in every client listed above. The clients were pointed at loopback, so this does
+not test `.rig` resolution. The Caddy and Vite tests used `.localhost` names.
+
 ### 18.7 Not verified
 
-- Safari: trust, name constraints and `*.localhost` resolution. Needs a Mac.
+- Safari: trust, name constraints and name resolution. Needs a Mac.
 - Anything run on macOS or `aarch64-linux`. Only evaluation and dry runs were done.
-- `*.localhost` resolution on NixOS and on Linux with `systemd-resolved` in `nsswitch.conf`.
+- A resolver for `.rig`, on any platform, and how browsers treat a `.rig` address typed without `https://`.
 - Trust on the Windows side of WSL2, ports 80 and 443, and installing into any real trust store.
