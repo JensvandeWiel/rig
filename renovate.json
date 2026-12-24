@@ -1,0 +1,40 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Go modules and GitHub Actions only.",
+    "The dev tools, Go included, come from flake.nix and flake.lock. nixpkgs is pinned there to one commit and nilaway is built with fixed hashes, so both are updated by hand."
+  ],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Amsterdam",
+  "schedule": ["* 0-5 * * 1"],
+  "minimumReleaseAge": "7 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "addLabels": ["security"]
+  },
+  "labels": ["dependencies"],
+  "semanticCommits": "enabled",
+  "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
+  "packageRules": [
+    {
+      "description": "The Go version follows the flake: GOTOOLCHAIN is local, so go.mod must not run ahead of it.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang", "toolchain"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["gomod"],
+      "semanticCommitType": "build"
+    },
+    {
+      "description": "Workflows are protected files, so these fail the protected-files job until the author accepts them.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "semanticCommitType": "ci",
+      "addLabels": ["protected-files"],
+      "prBodyNotes": [
+        "The `protected-files` job fails on purpose: this changes a workflow. Read the diff before accepting it."
+      ]
+    }
+  ]
+}
