@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ${RIG_ALLOW_STANDARDS:-} != 1 ]] && ! scripts/check-protected --staged; then
+  echo "pre-commit: protected files are changed by the author only." >&2
+  exit 1
+fi
+make format-check lint
