@@ -345,6 +345,10 @@ With `php.server = "frankenphp"` the `web` process is `php artisan octane:start 
 `127.0.0.1:${PORT_WEB}`, plain HTTP behind `rig`'s proxy. `init` selects it when the project requires
 `laravel/octane` and is configured for FrankenPHP, and writes the process command.
 
+- **Loopback only.** Octane's `--host` does not restrict where FrankenPHP listens. `rig` writes a copy of the
+  installed Octane's Caddyfile, with the global option `default_bind 127.0.0.1`, to its state directory and passes
+  it as `--caddyfile`. A test checks that `web` listens on loopback only.
+
 - **One PHP for everything.** FrankenPHP embeds a thread-safe (ZTS) PHP. The CLI, Composer and tests must use a
   PHP with the same version, extensions and ini. The `frankenphp` package in nixpkgs already builds a ZTS PHP
   from the default series, which is probably cached. Another series or extension set may compile locally. Spike:
@@ -529,7 +533,8 @@ In `process` and `file` mode `rig` adds a PHP `auto_prepend_file` through an ini
 4. Fail closed if the instance or test database is unknown. Refuse `artisan dusk`, which is not supported yet.
 
 Not covered, and `doctor` and the docs must say so: a PHP that does not load this ini (IDE's own or a user
-flake's), Codeception, Behat, and `off` mode. Verify with PHPUnit, Pest and parallel runs.
+flake's), `php -r` and `php -R` (PHP runs no `auto_prepend_file` for them), Codeception, Behat, and `off` mode.
+Verify with PHPUnit, Pest and parallel runs.
 
 ### direnv and shell
 
@@ -802,7 +807,8 @@ They were rebuilt and run again on the same day on an Apple silicon Mac from the
 18.6 describe the Linux run; 18.7 says what macOS added or did differently.
 
 18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
-findings 1 (accepted, section 9 updated) and 2 (the author chose `.rig`; sections 7 and 10 updated).
+findings 1 (accepted, section 9 updated), 2 (the author chose `.rig`; sections 7 and 10 updated), 4 (accepted,
+section 5 updated) and 5 (accepted, section 9 updated).
 
 ### 18.1 Decisions needed
 
