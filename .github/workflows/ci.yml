@@ -9,6 +9,31 @@ permissions:
   contents: read
 
 jobs:
+  # A change to a protected file fails here, so the author sees it and has to
+  # accept it by hand. The check itself is taken from the base commit.
+  protected-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: No change to protected files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch has no previous commit.
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE=$(git merge-base origin/main "$HEAD")
+          elif [ -n "${{ github.event.pull_request.number }}" ]; then
+            BASE=$(git merge-base "$BASE" "$HEAD")
+          fi
+          if git cat-file -e "$BASE:scripts/check-protected" 2>/dev/null; then
+            git show "$BASE:scripts/check-protected" > "$RUNNER_TEMP/check-protected"
+            bash "$RUNNER_TEMP/check-protected" "$BASE" "$HEAD"
+          fi
+
   check:
     strategy:
       fail-fast: false
@@ -22,6 +47,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Verify the lint config
         run: make verify-config
+      - name: Test the guards
+        run: scripts/guard-test
       - name: Check
         run: make check
       - name: Vulnerability scans
