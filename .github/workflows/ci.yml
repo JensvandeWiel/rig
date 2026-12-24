@@ -29,6 +29,11 @@ jobs:
           elif [ -n "${{ github.event.pull_request.number }}" ]; then
             BASE=$(git merge-base "$BASE" "$HEAD")
           fi
+          # After a force push the previous commit is gone. Fail, do not skip.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "unknown base commit $BASE" >&2
+            exit 1
+          fi
           if git cat-file -e "$BASE:scripts/check-protected" 2>/dev/null; then
             git show "$BASE:scripts/check-protected" > "$RUNNER_TEMP/check-protected"
             bash "$RUNNER_TEMP/check-protected" "$BASE" "$HEAD"

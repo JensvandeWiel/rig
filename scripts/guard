@@ -126,9 +126,12 @@ check_command() {
     block "git commit -n skips the git hooks"
   fi
 
-  plain=${plain//"$root/"/}
-  plain=${plain//'${PWD}/'/}
-  plain=${plain//'$PWD/'/}
+  # The patterns go through a variable: bash 3.2, which macOS ships, misreads a
+  # quoted "/" inside ${plain//...}.
+  local prefix
+  for prefix in "$root/" '${PWD}/' '$PWD/'; do
+    plain=${plain//"$prefix"/}
+  done
   files=$(pattern files)
   dirs=$(pattern dirs)
   while IFS= read -r segment; do
