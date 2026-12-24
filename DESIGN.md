@@ -798,6 +798,12 @@ Run on 2026-12-24 on x86_64 Linux (Ubuntu 24.04 in WSL2) with nixpkgs `025a8f7`:
 PHPUnit 12.5, Pest 4.7, PostgreSQL 18.7, MySQL 8.4.11, Valkey 9.2, Caddy 2.11.9, FrankenPHP 1.14.2,
 Octane 2.28. The prototypes were throwaway and are not in the repository.
 
+They were rebuilt and run again on the same day on an Apple silicon Mac from the same nixpkgs revision. 18.2 to
+18.6 describe the Linux run; 18.7 says what macOS added or did differently.
+
+18.1 lists what needs the author's decision. A requirement above changes only once that is made: so far,
+findings 1 (accepted, section 9 updated) and 2 (the author chose `.rig`; sections 7 and 10 updated).
+
 ### 18.1 Decisions needed
 
 | # | Section | Finding | Proposed change |
@@ -893,9 +899,59 @@ The certificate tests were repeated with permitted DNS `rig`, `shop.rig`, `vite.
 `rig`, with the same results in every client listed above. The clients were pointed at loopback, so this does
 not test `.rig` resolution. The Caddy and Vite tests used `.localhost` names.
 
-### 18.7 Not verified
+### 18.7 macOS (aarch64-darwin)
 
-- Safari: trust, name constraints and name resolution. Needs a Mac.
-- Anything run on macOS or `aarch64-linux`. Only evaluation and dry runs were done.
+macOS 27.3 on an M4 Pro (14 cores), Nix 2.33.0 with the sandbox off. The Mac also ran Valet, which was left
+alone. All tool versions matched Linux. Nothing was added to a trust store and no system setting was changed.
+
+**Repository.** `make setup` and `make check` passed. `scripts/guard-test` was not run by hand, because the
+Claude Code guard refuses a command that names a protected path. It passed in CI on `macos-latest` at
+`705c431`.
+
+**Test guard.** As 18.2, including the refusals, the ZTS PHP and the no-guard control. Findings 4 and 5 were
+found here and are not specific to macOS.
+
+**Snapshot clone.** PostgreSQL, 794 MB database:
+
+| `CREATE DATABASE ... TEMPLATE` | Snapshot | Clone |
+| --- | --- | --- |
+| Default strategy | 2.4 s | 2.2 to 2.5 s |
+| `STRATEGY file_copy` | 0.4 to 0.5 s | 0.5 to 0.6 s |
+| `file_copy` with `SET file_copy_method = clone` | 0.06 s | 0.06 to 0.07 s |
+
+The last row uses APFS clones and needs only the session setting, so `rig` should use it on macOS. MySQL,
+1,000,000 rows: dump 0.3 to 0.6 s, load 2.7 s. A new MySQL data directory had `lower_case_table_names = 2`,
+so table name case behaves differently from Linux. Consider this in milestone 5.
+
+**Nix environment.** `nix print-dev-env --json` took 1.2 to 1.4 s, reading the saved JSON under 1 ms. A profile
+held PHP against `nix store delete`. `lib.mkToolchain` gave the locked store paths in a flake with another
+nixpkgs, and refused a wrong `narHash`. Besides `HOME`, `TMPDIR`, `TERM` and `SHELL`, the output of a
+`mkShell` environment sets the Nix compiler and Apple SDK (`CC`, `SDKROOT`, `DEVELOPER_DIR`), which `rig`
+should not pass on. Apple's `git`, `clang` and `xcrun` still ran with `DEVELOPER_DIR` set.
+
+**FrankenPHP.** PHP 8.4 with the extensions of 18.5 built in 854 s, with other spike work running at times.
+All loaded under ZTS, in the CLI and in `frankenphp`. Two instances, the guard in worker mode and `--watch`
+behaved as on Linux. The macOS application firewall blocked a request to the LAN address, which hides
+finding 4 on a Mac with the firewall on.
+
+**HTTPS.** The `rig` constraints of 18.6 held in Apple's verifier (`security verify-cert`, with the root as
+anchor for that evaluation only), system curl and LibreSSL, OpenSSL, PHP (curl and streams), Node, Bun and Go
+given the root. A root without constraints had the forbidden names accepted.
+
+- Go ignores `SSL_CERT_FILE` on macOS, so Go programs there trust the root only through the keychain.
+- Caddy, its admin API on a unix socket, and Vite through the proxy worked with `.rig` names, with `npm`,
+  `bun --bun run` and `bun run`: CSS updated without a reload and a Blade change reloaded the page. Caddy was
+  told `tls internal` for each site. Vite accepted the `.rig` host without `allowedHosts`. Chrome ran headless
+  with certificate errors ignored, so this says nothing about its trust.
+- An unprivileged process may bind a port below 1024 on `0.0.0.0` but not on `127.0.0.1`, so section 10's
+  forwarder is needed. Ports 80 and 443 can already be taken (here by Valet), which `doctor` should report.
+- A unix socket path may be 103 bytes.
+
+### 18.8 Not verified
+
+- Safari: end to end, including name resolution. Only Apple's verifier was run. It needs a trusted root and a
+  `.rig` resolver, both system changes.
+- Chrome and Firefox trust on macOS.
+- Anything run on `aarch64-linux`. Only evaluation was done.
 - A resolver for `.rig`, on any platform, and how browsers treat a `.rig` address typed without `https://`.
 - Trust on the Windows side of WSL2, ports 80 and 443, and installing into any real trust store.
