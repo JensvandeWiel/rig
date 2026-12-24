@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Antigravity CLI hooks: pre (PreToolUse) and stop.
+# agy ignores a failing hook, so every refusal is an explicit JSON decision.
+# Nothing is printed to allow a call: {"decision":"allow"} would also skip
+# the permission prompt.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+event=${1:-}
+input=$(cat)
+
+json() { "$root/scripts/with-jq" jq "$@"; }
+
+deny() {
+  json -cn --arg reason "$1" '{decision: "deny", reason: $reason}' ||
+    printf '{"decision":"deny","reason":"Blocked by the rig guard."}\n'
+  exit 0
+}
+
+case $event in
+  pre)
+    name=$(printf '%s' "$input" | json -r '.toolCall.name // empty') && [[ -n $name ]] ||
+      deny "Blocked by the rig guard: it could not read the tool call."
+    case $name in
+      read_file | view_file | list_dir | grep_search | find_by_name) exit 0 ;;
+    esac
+    command=$(printf '%s' "$input" | json -r '.toolCall.args | (.CommandLine // .Input // empty)')
+    if [[ -n $command ]] && ! reason=$("$root/scripts/guard" command "$command" 2>&1); then
+      deny "${reason:-Blocked by the rig guard.}"
+    fi
+    while IFS= read -r file; do
+      [[ -n $file ]] || continue
+      reason=$("$root/scripts/guard" path "$file" 2>&1) || deny "${reason:-Blocked by the rig guard.}"
+    done < <(printf '%s' "$input" |
+      json -r '.toolCall.args | (.Path, .TargetFile, .AbsolutePath, .FilePath, .path, .file_path) // empty')
+    ;;
+  stop)
+    # A cancelled or failed turn has nothing to verify.
+    reason=$(printf '%s' "$input" | json -r '.terminationReason // empty')
+    case $reason in
+      USER_CANCELED | ERROR) echo '{}' && exit 0 ;;
+    esac
+    if out=$("$root/scripts/check-done"); then
+      echo '{}'
+    else
+      json -cn --arg reason "$out" '{decision: "continue", reason: $reason}'
+    fi
+    ;;
+  *) deny "Blocked by the rig guard: unknown hook event." ;;
+esac

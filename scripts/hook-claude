@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Claude Code hooks: pre (PreToolUse), post (PostToolUse) and stop.
+# Exit 2 blocks the call, or for stop, makes the agent continue.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+event=${1:-}
+input=$(cat)
+
+field() { printf '%s' "$input" | "$root/scripts/with-jq" jq -r "$1 // empty"; }
+
+case $event in
+  pre)
+    # Anything that goes wrong here blocks: the guard fails closed.
+    if ! file=$(field '.tool_input.file_path // .tool_input.notebook_path') ||
+      ! command=$(field '.tool_input.command'); then
+      echo "Blocked by the rig guard: it could not read the tool call." >&2
+      exit 2
+    fi
+    if [[ -n $file ]] && ! reason=$("$root/scripts/guard" path "$file" 2>&1); then
+      echo "${reason:-Blocked by the rig guard.}" >&2
+      exit 2
+    fi
+    if [[ -n $command ]] && ! reason=$("$root/scripts/guard" command "$command" 2>&1); then
+      echo "${reason:-Blocked by the rig guard.}" >&2
+      exit 2
+    fi
+    ;;
+  post)
+    file=$(field '.tool_input.file_path')
+    if [[ $file == "$root"/*.go && -f $file ]]; then
+      cd "$root" && make format >/dev/null 2>&1 || true
+    fi
+    ;;
+  stop)
+    if ! out=$("$root/scripts/check-done"); then
+      printf '%s\n' "$out" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "usage: hook-claude pre|post|stop" >&2
+    exit 2
+    ;;
+esac

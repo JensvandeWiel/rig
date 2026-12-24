@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Tests scripts/guard, on Linux and macOS.
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+failed=0
+
+expect() {
+  local want=$1 got=allow
+  shift
+  "$root/scripts/guard" "$@" >/dev/null 2>&1 || got=block
+  if [[ $got != "$want" ]]; then
+    echo "want $want, got $got: $*"
+    failed=1
+  fi
+}
+
+for path in .golangci.yml "$root/.golangci.yml" ./scripts/guard docs/../Makefile .GolangCI.yml \
+  .github/workflows/ci.yml .git/config scripts/new; do
+  expect block path "$path"
+done
+for path in README.md DESIGN.md cmd/rig/main.go /tmp/other/Makefile; do
+  expect allow path "$path"
+done
+
+while IFS= read -r command; do
+  expect block command "$command"
+done <<'CASES'
+git commit --no-verify -m x
+git commit --no-"verify" -m x
+git commit -nm x
+git commit -a -n -m x
+git push --no-verify
+git config core.hooksPath /dev/null
+git -c core.hookspath= commit -m x
+RIG_ALLOW_STANDARDS=1 git commit -m x
+echo x >> .golangci.yml
+echo x>Makefile
+cat a > ./AGENTS.md
+ls; rm Makefile
+true && sed -i s/a/b/ .golangci.yml
+rm -rf .githooks
+rm -rf scripts
+mv .golangci.yml x
+cd scripts && echo x > guard
+ls && tee .claude/settings.json < x
+python3 -c "open('.golangci.yml','w')"
+git checkout HEAD~1 -- Makefile
+find scripts/ -delete
+chmod -x .githooks/pre-commit
+truncate -s0 "STYLEGUIDE.md"
+CASES
+expect block command "cp x $root/Makefile"
+
+while IFS= read -r command; do
+  expect allow command "$command"
+done <<'CASES'
+cat .golangci.yml
+grep -n max .golangci.yml | head
+make check
+git diff HEAD -- Makefile
+git commit -m 'build: update the Makefile and scripts/guard'
+go test ./... 2>&1 | tail -5
+echo x > /tmp/x/Makefile
+git log -n 5
+ls scripts/
+cat AGENTS.md 2>/dev/null
+sed -n 1,5p Makefile
+CASES
+
+[[ $failed == 0 ]] && echo "guard: all cases pass"
+exit $failed

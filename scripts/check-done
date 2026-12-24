@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Runs `make check` for an agent that says it is done. Prints the end of the
+# output when it fails.
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+if out=$(make -C "$root" check 2>&1); then
+  exit 0
+fi
+echo '`make check` fails. Fix it before you finish.'
+printf '%s\n' "$out" | tail -n 60
+exit 1

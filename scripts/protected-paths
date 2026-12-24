@@ -1,0 +1,12 @@
+.golangci.yml
+STYLEGUIDE.md
+AGENTS.md
+CLAUDE.md
+Makefile
+.githooks/
+.github/
+.claude/
+.agents/
+.opencode/
+opencode.json
+scripts/

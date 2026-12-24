@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Fails when a change touches a protected file.
+#
+#   check-protected --staged          what is about to be committed
+#   check-protected <base> <head>     a range of commits, for CI
+#
+# A range is judged by the list in its base, so a change cannot unprotect
+# itself. A base without a list predates the guards and passes.
+set -euo pipefail
+
+if [[ ${1:-} == --staged ]]; then
+  list=$(git show HEAD:scripts/protected-paths 2>/dev/null) || exit 0
+  list+=$'\n'$(cat scripts/protected-paths 2>/dev/null || true)
+  diff=(git diff --cached --name-only --no-renames)
+else
+  git cat-file -e "$1^{commit}" || { echo "unknown base commit $1" >&2; exit 1; }
+  list=$(git show "$1:scripts/protected-paths" 2>/dev/null) || exit 0
+  diff=(git diff --name-only --no-renames "$1" "$2")
+fi
+
+changed=$("${diff[@]}")
+found=0
+while IFS= read -r file; do
+  [[ -n $file ]] || continue
+  while IFS= read -r entry; do
+    [[ -n $entry ]] || continue
+    if [[ $file == "$entry" || ($entry == */ && $file == "$entry"*) ]]; then
+      echo "protected file changed: $file" >&2
+      found=1
+      break
+    fi
+  done <<<"$list"
+done <<<"$changed"
+exit $found

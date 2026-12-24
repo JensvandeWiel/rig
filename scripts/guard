@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Decides whether an agent may make a change. Shared by every agent guard.
+#
+#   guard path <file>       an edit of one file
+#   guard command <string>  a shell command
+#
+# Exit 0: allowed. Exit 1: blocked, with the reason on stdout.
+# This stops mistakes and shortcuts, not a determined agent.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+list="$root/scripts/protected-paths"
+
+block() {
+  echo "Blocked by the rig guard: $1. The author changes protected files and guards by hand. Do not work around this; ask."
+  exit 1
+}
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# Removes "." and ".." without looking at the file system.
+lexical() {
+  local -a parts out=()
+  local part
+  IFS=/ read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do
+    case $part in
+      '' | .) ;;
+      ..) [[ ${#out[@]} -gt 0 ]] && unset 'out[${#out[@]}-1]' ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  local IFS=/
+  printf '/%s' "${out[*]-}"
+}
+
+# Resolves symlinks and "..", also for a file that does not exist yet.
+canonical() {
+  local p=$1 rest="" hops=0
+  [[ $p == /* ]] || p="$root/$p"
+  p=$(lexical "$p")
+  while [[ -L $p && $hops -lt 20 ]]; do
+    local target
+    target=$(readlink "$p")
+    [[ $target == /* ]] || target="$(dirname "$p")/$target"
+    p=$(lexical "$target")
+    hops=$((hops + 1))
+  done
+  while [[ ! -d $p ]]; do
+    rest="/$(basename "$p")$rest"
+    p=$(dirname "$p")
+  done
+  printf '%s%s' "$(cd "$p" && pwd -P)" "$rest"
+}
+
+check_path() {
+  local full rel entry
+  full=$(lower "$(canonical "$1")")
+  [[ $full == "$(lower "$root")"/* ]] || return 0
+  rel=${full#"$(lower "$root")"/}
+  case $rel in
+    .git/config | .git/hooks/*) block "$rel controls the git hooks" ;;
+  esac
+  while IFS= read -r entry; do
+    [[ -n $entry ]] || continue
+    entry=$(lower "$entry")
+    if [[ $rel == "${entry%/}" || ($entry == */ && $rel == "$entry"*) ]]; then
+      block "$rel is a protected file"
+    fi
+  done <"$list"
+}
+
+# A pattern for the protected paths as they are written in a command. The
+# argument is "files" (with directories followed by a slash) or "dirs" (bare
+# directory names).
+pattern() {
+  local entry out=()
+  while IFS= read -r entry; do
+    [[ -n $entry ]] || continue
+    entry=${entry//./\\.}
+    if [[ $1 == dirs ]]; then
+      [[ $entry == */ ]] && out+=("${entry%/}")
+    elif [[ $entry == */ ]]; then
+      out+=("$entry")
+    else
+      out+=("$entry([^A-Za-z0-9_.-]|\$)")
+    fi
+  done <"$list"
+  local IFS='|'
+  printf '%s' "(^|[[:space:]=<>(:])(\\./|\\.\\./)*(${out[*]})"
+  [[ $1 == dirs ]] && printf '%s' '([[:space:])]|$)'
+  return 0
+}
+
+read_only() {
+  local -a words
+  read -ra words <<<"$1"
+  local i=0
+  while [[ ${words[i]:-} =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|sudo|command|time|then|do|else|\(|\{)$ ]]; do
+    i=$((i + 1))
+  done
+  case ${words[i]:-} in
+    cat | head | tail | less | more | grep | egrep | fgrep | rg | ls | wc | diff | stat | file) return 0 ;;
+    sha256sum | md5sum | shasum | jq | echo | printf | test | '[' | make | true) return 0 ;;
+    sed) [[ ! $1 =~ [[:space:]](-[a-zA-Z]*i|--in-place) ]] ;;
+    find) [[ ! $1 =~ [[:space:]]-(delete|exec|execdir|ok|fprint|fprintf)([[:space:]]|$) ]] ;;
+    git) [[ $1 =~ git([[:space:]]+-[^[:space:]]+)*[[:space:]]+(status|diff|log|show|blame|grep|ls-files|cat-file|rev-parse|check-ignore)([[:space:]]|$) ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+check_command() {
+  local cmd=$1 plain files dirs segment
+  # Quotes and backslashes only hide words from the patterns below.
+  plain=$(printf '%s' "$cmd" | tr -d "\"'\\\\")
+  shopt -s nocasematch
+  [[ $plain =~ --no-verif ]] && block "--no-verify skips the git hooks"
+  [[ $plain =~ hookspath ]] && block "core.hooksPath switches the git hooks off"
+  [[ $plain =~ RIG_ALLOW_STANDARDS ]] && block "RIG_ALLOW_STANDARDS is for the author only"
+
+  # Commit messages may name protected files.
+  plain=$(printf '%s' "$cmd" |
+    sed -E "s/(^|[[:space:]])(-[a-zA-Z]*m|--message)([[:space:]]*|=)(\"[^\"]*\"|'[^']*')/\\1/g" |
+    tr -d "\"'\\\\")
+  if [[ $plain =~ git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+commit[^\;\&\|]*[[:space:]]-[a-zA-Z]*n ]]; then
+    block "git commit -n skips the git hooks"
+  fi
+
+  plain=${plain//"$root/"/}
+  plain=${plain//'${PWD}/'/}
+  plain=${plain//'$PWD/'/}
+  files=$(pattern files)
+  dirs=$(pattern dirs)
+  while IFS= read -r segment; do
+    if [[ $segment =~ $files ]]; then
+      local redirect=">[>|]?[[:space:]]*(\\./|\\.\\./)*"
+      local target=${segment#*>}
+      if [[ $segment == *'>'* && ">$target" =~ $redirect && ">$target" =~ $files ]]; then
+        block "the command writes to a protected file"
+      fi
+      read_only "$segment" || block "only read-only commands may name a protected file"
+    elif [[ $segment =~ $dirs && $segment =~ ^[[:space:]]*(sudo[[:space:]]+)?(rm|mv|cp|ln|chmod|chown|cd|pushd|rsync|tar)[[:space:]] ]]; then
+      block "the command changes or enters a protected directory"
+    fi
+  # One segment a line. A literal newline, because BSD sed does not know "\n".
+  done < <(printf '%s\n' "$plain" | sed -E 's/[0-9]*>&[0-9-]+//g; s/&>/>/g; s/(&&|\|\||;|\||&)/\'$'\n''/g')
+}
+
+case ${1:-} in
+  path) check_path "$2" ;;
+  command) check_command "$2" ;;
+  *) echo "usage: guard path|command <value>" && exit 2 ;;
+esac

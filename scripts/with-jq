@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Runs a command with jq available, from the dev shell when the system has none.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+command -v jq >/dev/null 2>&1 && exec "$@"
+exec nix develop "$root" --command "$@"
