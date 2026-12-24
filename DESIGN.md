@@ -902,7 +902,8 @@ not test `.rig` resolution. The Caddy and Vite tests used `.localhost` names.
 ### 18.7 macOS (aarch64-darwin)
 
 macOS 27.3 on an M4 Pro (14 cores), Nix 2.33.0 with the sandbox off. The Mac also ran Valet, which was left
-alone. All tool versions matched Linux. Nothing was added to a trust store and no system setting was changed.
+alone. All tool versions matched Linux. For the Safari test only, the author accepted a trusted root in the login
+keychain and `/etc/resolver/rig`. Both were removed afterwards.
 
 **Repository.** `make setup` and `make check` passed. `scripts/guard-test` was not run by hand, because the
 Claude Code guard refuses a command that names a protected path. It passed in CI on `macos-latest` at
@@ -942,16 +943,23 @@ given the root. A root without constraints had the forbidden names accepted.
 - Caddy, its admin API on a unix socket, and Vite through the proxy worked with `.rig` names, with `npm`,
   `bun --bun run` and `bun run`: CSS updated without a reload and a Blade change reloaded the page. Caddy was
   told `tls internal` for each site. Vite accepted the `.rig` host without `allowedHosts`. Chrome ran headless
-  with certificate errors ignored, so this says nothing about its trust.
+  with certificate errors ignored for the proxy tests; its trust was tested separately, below.
 - An unprivileged process may bind a port below 1024 on `0.0.0.0` but not on `127.0.0.1`, so section 10's
   forwarder is needed. Ports 80 and 443 can already be taken (here by Valet), which `doctor` should report.
 - A unix socket path may be 103 bytes.
 
+**Trust and `.rig` resolution.** With the root trusted in the login keychain (one password dialog, no sudo) and
+`/etc/resolver/rig` naming a DNS server on `127.0.0.1` port 25353 (administrator rights):
+
+- Safari and headless Chrome loaded `https://shop.rig` and refused a certificate that also named `example.com`.
+  System curl and Go, given no CA file, did the same.
+- The system resolver, PHP, Node, Bun and Nix's curl resolved `.rig` names to loopback. `dig` does not read
+  `/etc/resolver`, so `doctor` must not use it for this check.
+
 ### 18.8 Not verified
 
-- Safari: end to end, including name resolution. Only Apple's verifier was run. It needs a trusted root and a
-  `.rig` resolver, both system changes.
-- Chrome and Firefox trust on macOS.
+- Firefox on macOS. The one from nixpkgs did not start headless.
 - Anything run on `aarch64-linux`. Only evaluation was done.
-- A resolver for `.rig`, on any platform, and how browsers treat a `.rig` address typed without `https://`.
-- Trust on the Windows side of WSL2, ports 80 and 443, and installing into any real trust store.
+- A resolver for `.rig` on Linux and WSL2, and how browsers treat a `.rig` address typed without `https://`.
+- Trust on the Windows side of WSL2, ports 80 and 443, and installing into the System keychain or a Linux trust
+  store.
