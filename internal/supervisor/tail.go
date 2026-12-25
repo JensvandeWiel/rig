@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/JensvandeWiel/rig/internal/core"
@@ -56,7 +57,8 @@ func (s *Supervisor) tail(ctx context.Context, key core.ProcessKey, path string,
 }
 
 func readFrom(path string, at *position, out io.Writer) error {
-	file, err := os.Open(path)
+	// Without blocking: the project may put a pipe or a device there.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -68,6 +70,9 @@ func readFrom(path string, at *position, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("stat: %w", err)
 	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a file")
+	}
 	if (at.file != nil && !os.SameFile(at.file, info)) || info.Size() < at.offset {
 		at.offset = 0
 	}
@@ -75,7 +80,8 @@ func readFrom(path string, at *position, out io.Writer) error {
 	if _, err = file.Seek(at.offset, io.SeekStart); err != nil {
 		return fmt.Errorf("seek: %w", err)
 	}
-	n, err := io.Copy(out, file)
+	// No further than it was when looked at, so that a tick ends.
+	n, err := io.Copy(out, io.LimitReader(file, info.Size()-at.offset))
 	at.offset += n
 	if err != nil {
 		return fmt.Errorf("read: %w", err)

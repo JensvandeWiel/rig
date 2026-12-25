@@ -164,14 +164,7 @@ func readProject(root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	return data, nil
+	return ReadProjectFile(path)
 }
 
 // writeFile replaces a project file in one step, so that an interrupted command

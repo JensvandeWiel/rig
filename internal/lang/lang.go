@@ -3,10 +3,6 @@ package lang
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -15,12 +11,9 @@ import (
 
 // readJSON reads a project's JSON file into v. It reports whether it exists.
 func readJSON(dir, name string, v any) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(dir, name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", name, err)
+	data, err := core.ReadProjectFile(filepath.Join(dir, name))
+	if err != nil || data == nil {
+		return false, err
 	}
 	if err = json.Unmarshal(data, v); err != nil {
 		return false, core.ConfigErrorf("%s is not valid JSON: %v", name, err)

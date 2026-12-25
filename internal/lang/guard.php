@@ -71,7 +71,8 @@
     if (PHP_SAPI !== 'cli') {
         $argv = [];
     }
-    $script = (string) ($_SERVER['SCRIPT_FILENAME'] ?? ($argv[0] ?? ''));
+    // "php -H" leaves SCRIPT_FILENAME empty.
+    $script = (string) (($_SERVER['SCRIPT_FILENAME'] ?? '') ?: ($argv[0] ?? ''));
     $real = $script === '' ? false : realpath($script);
     $root = $real === false ? null : $find(dirname($real));
     $cwd = getcwd();
@@ -97,6 +98,23 @@
         return;
     }
     $record = $read(__DIR__ . '/checkouts/' . hash('sha256', $root) . '.json');
+    // Another checkout may be where the recorded one was. Its variables are not
+    // for this one.
+    if ($record !== null) {
+        $git = "$root/.git";
+        if (is_file($git)) {
+            $line = trim((string) file_get_contents($git));
+            $git = strncmp($line, 'gitdir: ', 8) === 0 ? substr($line, 8) : '';
+            if ($git !== '' && $git[0] !== '/') {
+                $git = "$root/$git";
+            }
+        }
+        $marker = is_file("$git/rig/guard-id") ? trim((string) file_get_contents("$git/rig/guard-id")) : '';
+        if ($marker === '' || $marker !== ($record['marker'] ?? '')) {
+            $strip($record['managed'] ?? []);
+            $record = null;
+        }
+    }
     if ($record !== null && $record['off']) {
         return;
     }
@@ -106,7 +124,8 @@
     }
 
     // How was PHP started?
-    $program = preg_replace('/\.(php|phar)$/', '', basename($script));
+    // Laravel's commands are found whatever their case.
+    $program = strtolower((string) preg_replace('/\.(php|phar)$/i', '', basename($script)));
     $command = null;
     $testingEnv = getenv('APP_ENV') === 'testing';
     for ($i = 1; $i < count($argv); $i++) {
@@ -117,7 +136,7 @@
         if ($arg === '--env') {
             $i++;
         } elseif ($command === null && $arg !== '' && $arg[0] !== '-') {
-            $command = $arg;
+            $command = strtolower($arg);
         }
     }
     // Commands may be shortened, as in "artisan tes".
@@ -171,7 +190,22 @@
             $given[] = ltrim(substr($arg, 2), '=');
         }
     }
-    $files = array_filter($given, 'is_file');
+    $files = [];
+    foreach ($given as $path) {
+        // What cannot be read here may still be read by the test runner.
+        if (is_dir($path)) {
+            foreach ($rules['configFiles'] as $name) {
+                if (is_file("$path/$name")) {
+                    $files[] = "$path/$name";
+                    break;
+                }
+            }
+        } elseif (is_file($path)) {
+            $files[] = $path;
+        } else {
+            $fail("cannot check the test configuration '$path': it is not a file");
+        }
+    }
     foreach (array_unique([$cwd ?: $root, $root]) as $dir) {
         foreach ($rules['configFiles'] as $name) {
             if (is_file("$dir/$name")) {

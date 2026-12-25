@@ -31,7 +31,10 @@ type TestPlan struct {
 
 // GuardRequest is what a runtime needs to guard a checkout.
 type GuardRequest struct {
-	Root      string
+	Root string
+	// GitDir is the git directory of the checkout, which tells it from a later
+	// one at the same path.
+	GitDir    string
 	Mode      EnvMode
 	Toolchain Environment
 	// Provisioned is false before the instance has its ports and databases.
@@ -60,6 +63,7 @@ func (a *App) guard(ctx context.Context, p *Project, resolved *Resolved) error {
 	}
 	request := GuardRequest{
 		Root:        p.Checkout.Root,
+		GitDir:      p.Checkout.GitDir,
 		Mode:        resolved.Mode,
 		Toolchain:   resolved.Toolchain,
 		Provisioned: provisioned,

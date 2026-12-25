@@ -25,8 +25,11 @@ const (
 	// _maxBody is far more than rig.toml and rig.lock need.
 	_maxBody = 16 << 20
 	// _maxSocketPath is what macOS allows; Linux allows a little more.
-	_maxSocketPath   = 103
-	_headerTimeout   = 10 * time.Second
+	_maxSocketPath = 103
+	// _readTimeout is shorter than _shutdownTimeout, so that a client that does
+	// not finish its request cannot make stopping fail. A request arrives over a
+	// local socket at once.
+	_readTimeout     = 3 * time.Second
 	_shutdownTimeout = 5 * time.Second
 )
 
@@ -98,7 +101,7 @@ func Serve(ctx context.Context, opts ServerOptions) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &server{opts: opts, shutdown: stop}
-	web := &http.Server{Handler: s.routes(), ReadHeaderTimeout: _headerTimeout}
+	web := &http.Server{Handler: s.routes(), ReadTimeout: _readTimeout}
 	served := make(chan error, 1)
 	go func() { served <- web.Serve(listener) }()
 	opts.Logger.InfoContext(ctx, "the daemon is listening", "socket", socket, "version", opts.Version)

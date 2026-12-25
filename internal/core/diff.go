@@ -77,9 +77,28 @@ func splitLines(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
-// diffLines marks every line as kept, removed or added, using a longest common
-// subsequence. Project files are small, so the quadratic table is fine.
+// _maxTable bounds the table of the comparison, which grows with the product of
+// the two lengths.
+const _maxTable = 4 << 20
+
+// diffLines marks every line as kept, removed or added. Files that are too
+// large to compare are shown as all removed and all added: nothing is left out.
 func diffLines(before, after []string) []diffLine {
+	if (len(before)+1)*(len(after)+1) > _maxTable {
+		out := make([]diffLine, 0, len(before)+len(after))
+		for _, line := range before {
+			out = append(out, diffLine{mark: '-', text: line})
+		}
+		for _, line := range after {
+			out = append(out, diffLine{mark: '+', text: line})
+		}
+		return out
+	}
+	return compareLines(before, after)
+}
+
+// compareLines uses a longest common subsequence.
+func compareLines(before, after []string) []diffLine {
 	common := make([][]int, len(before)+1)
 	for i := range common {
 		common[i] = make([]int, len(after)+1)

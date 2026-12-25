@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/JensvandeWiel/rig/internal/core"
@@ -65,7 +66,7 @@ func newApp(t *testing.T, toolchain core.Environment, mode core.EnvMode, provisi
 	}
 	laravel := framework.Laravel{}
 	request := core.GuardRequest{
-		Root: a.root, Mode: mode, Toolchain: toolchain, Provisioned: provisioned,
+		Root: a.root, GitDir: filepath.Join(a.root, ".git"), Mode: mode, Toolchain: toolchain, Provisioned: provisioned,
 		Tests: laravel.Tests(cfg, instance),
 	}
 	if mode != core.EnvOff {
@@ -145,6 +146,43 @@ func checkTopCounts(t *testing.T, a *app, testRun map[string]string) {
 	expect(t, seen, err, testRun)
 }
 
+func checkWaysAround(t *testing.T, a *app, testRun map[string]string) {
+	t.Helper()
+	// "-H" hides the script's name from PHP's own variable.
+	for _, run := range [][]string{{"-H", "vendor/bin/phpunit"}, {"artisan", "TEST"}} {
+		seen, err := a.php(t, a.root, nil, run...)
+		expect(t, seen, err, testRun)
+	}
+	a.write(t, "config/phpunit.xml",
+		`<phpunit><php><env name="DB_DATABASE" value="shop" force="true"/></php></phpunit>`)
+	if err := syscall.Mkfifo(filepath.Join(a.root, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range [][]string{
+		{"vendor/bin/phpunit", "--configuration", "config"},
+		{"vendor/bin/phpunit", "-c", "pipe"},
+		{"artisan", "Dusk"},
+	} {
+		if seen, err := a.php(t, a.root, nil, run...); err == nil {
+			t.Errorf("%v was run with %v", run, seen)
+		}
+	}
+
+	// Another checkout where this one was gets nothing of it.
+	if err := os.RemoveAll(filepath.Join(a.root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	a.write(t, ".git/HEAD", "")
+	managed := []string{"RIG_MANAGED=DB_*", "DB_DATABASE=shop"}
+	seen, err := a.php(t, a.root, managed, "artisan", "migrate")
+	if err != nil || seen["DB_DATABASE"] != nil || seen["DB_PASSWORD"] != nil {
+		t.Errorf("a new checkout got %v, %v", seen, err)
+	}
+	if seen, err = a.php(t, a.root, nil, "vendor/bin/phpunit"); err == nil {
+		t.Errorf("its tests ran with %v", seen)
+	}
+}
+
 // The environment of another checkout, as a shell that moved would have it.
 func staleShell() []string {
 	return []string{
@@ -211,6 +249,11 @@ func TestGuard(t *testing.T) {
 	t.Run("the top of the checkout counts", func(t *testing.T) {
 		t.Parallel()
 		checkTopCounts(t, newApp(t, toolchain, core.EnvProcess, true), testRun)
+	})
+
+	t.Run("ways around", func(t *testing.T) {
+		t.Parallel()
+		checkWaysAround(t, newApp(t, toolchain, core.EnvProcess, true), testRun)
 	})
 
 	t.Run("off mode leaves the environment alone", func(t *testing.T) {

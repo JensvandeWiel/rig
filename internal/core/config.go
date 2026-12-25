@@ -111,7 +111,7 @@ type Config struct {
 }
 
 var (
-	_namePattern      = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	_namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	_processPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	_versionPattern   = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 	_extensionPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)

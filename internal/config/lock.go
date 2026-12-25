@@ -3,7 +3,9 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -15,6 +17,9 @@ func (Codec) DecodeLock(data []byte) (core.Lock, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&lock); err != nil {
 		return core.Lock{}, core.ConfigErrorf("rig.lock is damaged: %v", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return core.Lock{}, core.ConfigErrorf("rig.lock is damaged: there is more after it")
 	}
 	if lock.Version != core.LockVersion {
 		return core.Lock{}, core.ConfigErrorf(

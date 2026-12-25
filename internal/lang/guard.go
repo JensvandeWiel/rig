@@ -3,6 +3,7 @@ package lang
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -21,7 +22,8 @@ const (
 	_guardDirPerm  = 0o700
 	_guardFilePerm = 0o600
 
-	_scanDir = "PHP_INI_SCAN_DIR"
+	_scanDir     = "PHP_INI_SCAN_DIR"
+	_markerBytes = 16
 )
 
 //go:embed guard.php
@@ -41,7 +43,10 @@ type guardRules struct {
 
 // guardRecord is what guard.php knows of one checkout. It has passwords.
 type guardRecord struct {
-	Root        string            `json:"root"`
+	Root string `json:"root"`
+	// Marker is also in the checkout's git directory. Another checkout at the
+	// same path does not have it.
+	Marker      string            `json:"marker"`
 	Off         bool              `json:"off"`
 	Provisioned bool              `json:"provisioned"`
 	Managed     []string          `json:"managed"`
@@ -93,8 +98,13 @@ func (p PHP) writeGuard(request core.GuardRequest) error {
 		Unforced:    tests.Unforced,
 		Refusal:     tests.Refusal,
 	}
+	marker, err := checkoutMarker(request.GitDir)
+	if err != nil {
+		return err
+	}
 	record := guardRecord{
 		Root:        root,
+		Marker:      marker,
 		Off:         request.Mode == core.EnvOff,
 		Provisioned: request.Provisioned,
 		Managed:     request.Managed,
@@ -129,6 +139,41 @@ func (p PHP) writeGuard(request core.GuardRequest) error {
 		}
 	}
 	return nil
+}
+
+// checkoutMarker returns the checkout's own token, making it first when needed.
+func checkoutMarker(gitDir string) (string, error) {
+	if gitDir == "" {
+		return "", errors.New("the checkout has no git directory")
+	}
+	path := filepath.Join(gitDir, "rig", "guard-id")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		return strings.TrimSpace(string(data)), nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	if err = os.MkdirAll(filepath.Dir(path), _guardDirPerm); err != nil {
+		return "", fmt.Errorf("mark the checkout: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	if err != nil {
+		return "", fmt.Errorf("mark the checkout: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	raw := make([]byte, _markerBytes)
+	// Read never fails, see the documentation of crypto/rand.
+	_, _ = rand.Read(raw)
+	_, writeErr := tmp.WriteString(hex.EncodeToString(raw) + "\n")
+	if err = errors.Join(writeErr, tmp.Close()); err != nil {
+		return "", fmt.Errorf("mark the checkout: %w", err)
+	}
+	// Linked into place, so that of two rigs both read the winner's.
+	if err = os.Link(tmp.Name(), path); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("mark the checkout: %w", err)
+	}
+	return checkoutMarker(gitDir)
 }
 
 func envMap(variables []core.EnvVar) map[string]string {

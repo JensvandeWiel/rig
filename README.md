@@ -34,7 +34,8 @@ runs are refused while a checkout has no database of its own, and so is
 `artisan dusk`.
 
 The guard does not cover a PHP that does not load it (your IDE's own, or the one
-of your flake), `php -r`, Codeception, Behat or `env.mode = "off"`.
+of your flake), `php -r`, `php -n`, `php -d auto_prepend_file=...`, Codeception,
+Behat or `env.mode = "off"`.
 
 There are no releases yet. Build it with
 `nix develop --command go build -o bin/rig ./cmd/rig`.

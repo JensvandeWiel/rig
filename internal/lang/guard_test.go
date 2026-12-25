@@ -31,7 +31,9 @@ func TestGuardListsTheWrappersDirectoryAndItsOwn(t *testing.T) {
 	toolchain := fakePHP(t)
 	lib := filepath.Join(filepath.Dir(toolchain.Path[1]), "lib")
 	runtime := lang.PHP{GuardDir: t.TempDir()}
-	request := core.GuardRequest{Root: t.TempDir(), Mode: core.EnvProcess, Toolchain: toolchain}
+	request := core.GuardRequest{
+		Root: t.TempDir(), GitDir: t.TempDir(), Mode: core.EnvProcess, Toolchain: toolchain,
+	}
 
 	vars, err := runtime.Guard(t.Context(), request)
 	if err != nil {

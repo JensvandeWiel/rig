@@ -464,6 +464,24 @@ func TestReapAsksFirst(t *testing.T) {
 	}
 }
 
+// A project may put a device or a pipe where a log is expected.
+func TestFollowingWhatIsNotAFile(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	pipe := filepath.Join(w.dir, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.supervisor.Follow(t.Context(), "i", core.LogSource{Name: "zero", Path: "/dev/zero"})
+	w.supervisor.Follow(t.Context(), "i", core.LogSource{Name: "pipe", Path: pipe})
+	time.Sleep(50 * time.Millisecond)
+	// This returns, and nothing was read.
+	w.supervisor.Close()
+	if lines := w.text(t, "zero"); len(lines) != 0 {
+		t.Errorf("%d lines of a device", len(lines))
+	}
+}
+
 func TestAProcessChoosesItsStopSignal(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

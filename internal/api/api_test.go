@@ -380,6 +380,40 @@ func TestADaemonThatHangsUpIsDown(t *testing.T) {
 	}
 }
 
+// A client that never finishes its request does not make stopping fail.
+func TestStoppingHangsUpOnASlowClient(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	processes := supervisor.New(supervisor.Options{
+		Processes: execx.Runner{}, Store: w.registry, Logs: w.logs, Logger: slog.New(slog.DiscardHandler),
+	})
+	go func() {
+		done <- api.Serve(ctx, api.ServerOptions{
+			Dir: w.dir, Registry: w.registry, Supervisor: processes, Logs: w.logs,
+			Logger: slog.New(slog.DiscardHandler),
+		})
+	}()
+	w.listening(t)
+	var dialer net.Dialer
+	connection, err := dialer.DialContext(t.Context(), "unix", filepath.Join(w.dir, "rig.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_, err = connection.Write([]byte("POST /v1/records HTTP/1.1\r\nHost: rig\r\nContent-Length: 100\r\n\r\n["))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if err = <-done; err != nil {
+		t.Error(err)
+	}
+}
+
 func TestASocketPathThatIsTooLong(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 100))

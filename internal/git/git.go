@@ -187,7 +187,19 @@ func identity(info fs.FileInfo) string {
 
 // noteHome writes the note of [home].
 func noteHome(checkout core.Checkout, note string) error {
-	if err := os.WriteFile(homeFile(checkout.CommonDir), []byte(note+"\n"), _filePerm); err != nil {
+	// In one step: half a note would make a copy look like the original.
+	path := homeFile(checkout.CommonDir)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "home-*")
+	if err != nil {
+		return fmt.Errorf("note where the IDs are: %w", err)
+	}
+	// After the rename there is nothing left to remove.
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.WriteString(note + "\n")
+	if err = errors.Join(writeErr, tmp.Chmod(_filePerm), tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
 		return fmt.Errorf("note where the IDs are: %w", err)
 	}
 	return nil
