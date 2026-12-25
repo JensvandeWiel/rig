@@ -26,9 +26,10 @@ const (
 	_maxBody = 16 << 20
 	// _maxSocketPath is what macOS allows; Linux allows a little more.
 	_maxSocketPath = 103
-	// _readTimeout is shorter than _shutdownTimeout, so that a client that does
-	// not finish its request cannot make stopping fail. A request arrives over a
-	// local socket at once.
+	// _readTimeout, also the time to take an answer, is shorter than
+	// _shutdownTimeout, so that a client that does
+	// not finish its request, or read its answer, cannot make stopping fail.
+	// Both cross a local socket at once.
 	_readTimeout     = 3 * time.Second
 	_shutdownTimeout = 5 * time.Second
 )
@@ -196,6 +197,11 @@ func (s *server) handle(use func(*http.Request) (any, error)) http.HandlerFunc {
 			}
 			w.WriteHeader(http.StatusInternalServerError)
 			result = out
+		}
+		// A client that does not read its answer must not keep the daemon
+		// from ending. The deadline starts here, so that the work may be long.
+		if err = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(_readTimeout)); err != nil {
+			s.opts.Logger.WarnContext(r.Context(), "cannot limit the answer", "path", r.URL.Path, "error", err)
 		}
 		if err = json.NewEncoder(w).Encode(result); err != nil {
 			s.opts.Logger.WarnContext(r.Context(), "cannot answer", "path", r.URL.Path, "error", err)

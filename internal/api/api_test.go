@@ -414,6 +414,44 @@ func TestStoppingHangsUpOnASlowClient(t *testing.T) {
 	}
 }
 
+// Nor does one that asks for much and never reads it.
+func TestStoppingHangsUpOnASlowReader(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	var connection net.Conn
+	// Closed only after the daemon has stopped: cleanups run last first.
+	t.Cleanup(func() {
+		if connection != nil {
+			_ = connection.Close()
+		}
+	})
+	w.serve(t, api.Protocol)
+	w.listening(t)
+	spec := core.ProcessSpec{
+		Key:   core.ProcessKey{Instance: "i", Name: "web"},
+		Shell: "head -c 4000000 /dev/zero | tr '\\0' a | fold -w 1000; echo; echo end; exec sleep 60",
+		Dir:   w.dir,
+		Env:   []string{"PATH=" + os.Getenv("PATH")},
+	}
+	if err := w.current().Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the log", func() bool {
+		entries, err := w.logs.Read("i", nil, 0, 1)
+		return err == nil && len(entries) == 1 && entries[0].Text == "end"
+	})
+	var dialer net.Dialer
+	connection, err := dialer.DialContext(t.Context(), "unix", filepath.Join(w.dir, "rig.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = connection.Write([]byte("GET /v1/logs?instance=i&after=0&limit=0 HTTP/1.1\r\nHost: rig\r\n\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+}
+
 func TestASocketPathThatIsTooLong(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 100))

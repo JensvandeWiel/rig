@@ -48,24 +48,38 @@
         return is_array($data) ? $data : null;
     };
 
+    // Without these the guard cannot tell what is about to run.
+    if (PHP_SAPI === 'cli' && !isset($_SERVER['argv'])) {
+        $fail('PHP hides its arguments from the guard; leave variables_order and register_argc_argv as they are');
+    }
+
     // The application is where the script is, or else where it was started. It
     // is the top of a checkout: a rig.toml further down is just a file. A
     // package in vendor is not an application of its own, though a checkout may
     // itself be in a directory of that name.
     $find = static function (string $dir): ?string {
-        $inVendor = null;
+        $tops = [];
         while (true) {
-            if (is_file("$dir/rig.toml") && file_exists("$dir/.git")) {
-                if (strpos("$dir/", '/vendor/') === false) {
-                    return $dir;
-                }
-                $inVendor = $dir;
+            if (file_exists("$dir/.git")) {
+                $tops[] = $dir;
             }
             if (dirname($dir) === $dir) {
-                return $inVendor;
+                break;
             }
             $dir = dirname($dir);
         }
+        $i = 0;
+        while (isset($tops[$i + 1])
+            && strpos('/' . ltrim(substr($tops[$i], strlen($tops[$i + 1])), '/') . '/', '/vendor/') !== false) {
+            $i++;
+        }
+        return $tops[$i] ?? null;
+    };
+    // A checkout of rig stays one while it has no rig.toml, as on a branch
+    // without one.
+    $known = static function (?string $root): bool {
+        return $root !== null && (is_file("$root/rig.toml")
+            || is_file(__DIR__ . '/checkouts/' . hash('sha256', $root) . '.json'));
     };
     $argv = array_values((array) ($_SERVER['argv'] ?? []));
     if (PHP_SAPI !== 'cli') {
@@ -76,21 +90,15 @@
     $real = $script === '' ? false : realpath($script);
     $root = $real === false ? null : $find(dirname($real));
     $cwd = getcwd();
-    if ($root === null && $cwd !== false) {
-        $root = $find(realpath($cwd) ?: $cwd);
+    $here = $cwd === false ? null : $find(realpath($cwd) ?: $cwd);
+    // A tool from elsewhere works on where it was started. A checkout nested in
+    // that one is an application of its own, set up or not.
+    if ($root === null || (!$known($root) && $known($here) && strncmp("$root/", "$here/", strlen($here) + 1) !== 0)) {
+        $root = $here;
     }
 
-    // What a shell inherited from another checkout is not for this program. A
-    // checkout stays the one of its shell while it has no rig.toml, as on a
-    // branch without one.
+    // What a shell inherited from another checkout is not for this program.
     $from = getenv('RIG_ROOT');
-    if ($root === null && $from !== false) {
-        foreach ([$real, $cwd === false ? false : realpath($cwd)] as $path) {
-            if ($path !== false && strncmp("$path/", "$from/", strlen($from) + 1) === 0) {
-                $root = $from;
-            }
-        }
-    }
     if ($from !== false && $from !== $root) {
         $strip(array_filter(explode(',', (string) getenv('RIG_MANAGED'))));
     }
@@ -182,10 +190,10 @@
     $given = [];
     for ($i = 1; $i < count($argv); $i++) {
         $arg = (string) $argv[$i];
-        if ($arg === '-c' || $arg === '--configuration') {
-            $given[] = (string) ($argv[$i + 1] ?? '');
-        } elseif (strncmp($arg, '--configuration=', 16) === 0) {
-            $given[] = substr($arg, 16);
+        // PHPUnit takes a long option shortened, as in "--conf".
+        [$option, $value] = explode('=', $arg, 2) + [1 => null];
+        if ($arg === '-c' || (strlen($option) > 2 && strncmp('--configuration', $option, strlen($option)) === 0)) {
+            $given[] = $value ?? (string) ($argv[$i + 1] ?? '');
         } elseif (strncmp($arg, '-c', 2) === 0 && strlen($arg) > 2) {
             $given[] = ltrim(substr($arg, 2), '=');
         }

@@ -59,6 +59,7 @@ func protectedINI(key string) bool {
 		"disable_functions", "disable_classes", "ffi.enable", "ffi.preload", "opcache.preload",
 		"opcache.preload_user", "include_path", "error_log", "session.save_path", "sys_temp_dir",
 		"upload_tmp_dir", "mail.force_extra_parameters", "mail.log", "opcache.file_cache",
+		"variables_order", "register_argc_argv",
 	}
 	return slices.Contains(protected, strings.ToLower(strings.TrimSpace(key)))
 }

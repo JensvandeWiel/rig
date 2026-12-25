@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/JensvandeWiel/rig/internal/core"
@@ -111,6 +112,18 @@ func project(t *testing.T, files map[string]string) string {
 		}
 	}
 	return dir
+}
+
+func TestAVersionFileThatIsNoFile(t *testing.T) {
+	t.Parallel()
+	dir := project(t, map[string]string{"package.json": "{}", "package-lock.json": "{}"})
+	if err := syscall.Mkfifo(filepath.Join(dir, ".nvmrc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := core.Config{Toolchain: map[string]string{}, Sections: map[string]core.Section{}}
+	if err := (lang.JavaScript{}).Configure(t.Context(), dir, &cfg); core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestJavaScriptDetection(t *testing.T) {

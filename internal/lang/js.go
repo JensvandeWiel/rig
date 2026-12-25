@@ -252,12 +252,9 @@ func detectVersion(dir, tool string, pkg packageJSON) (string, error) {
 
 func nodeVersion(dir string, pkg packageJSON) (string, error) {
 	for _, file := range []string{".nvmrc", ".node-version"} {
-		data, err := os.ReadFile(filepath.Join(dir, file))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		data, err := core.ReadProjectFile(filepath.Join(dir, file))
 		if err != nil {
-			return "", fmt.Errorf("read %s: %w", file, err)
+			return "", err
 		}
 		if major := firstVersion(string(data), 1); major != "" {
 			return major, nil

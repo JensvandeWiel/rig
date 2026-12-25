@@ -191,6 +191,66 @@ func staleShell() []string {
 	}
 }
 
+func refused(t *testing.T, a *app, want string, args ...string) {
+	t.Helper()
+	seen, err := a.php(t, a.root, nil, args...)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%v: got %v and %v, want an error with %q", args, err, seen, want)
+	}
+}
+
+// checkUnknownCheckouts is about checkouts without rig.toml, beside and inside
+// one of rig.
+func checkUnknownCheckouts(t *testing.T, a *app) {
+	t.Helper()
+	for _, dir := range []string{"../plain", "sub"} {
+		a.write(t, dir+"/.git/HEAD", "")
+		a.write(t, dir+"/vendor/bin/phpunit", _printEnv)
+		if seen, err := a.php(t, filepath.Join(a.root, dir), nil, "vendor/bin/phpunit"); err == nil {
+			t.Errorf("tests in %s ran with %v", dir, seen)
+		}
+	}
+	refused(t, a, "run `rig up`", "sub/vendor/bin/phpunit")
+}
+
+func checkRefusals(t *testing.T, toolchain core.Environment) {
+	t.Helper()
+	unprovisioned := newApp(t, toolchain, core.EnvProcess, false)
+	if _, err := unprovisioned.php(t, unprovisioned.root, nil, "artisan", "about"); err != nil {
+		t.Errorf("an ordinary command before up: %v", err)
+	}
+	refused(t, unprovisioned, "run `rig up`", "vendor/bin/phpunit")
+
+	// A checkout rig never looked at, with a shell from one that it did.
+	other := newApp(t, toolchain, core.EnvProcess, true)
+	other.write(t, "../copy/rig.toml", "")
+	other.write(t, "../copy/.git/HEAD", "")
+	other.write(t, "../copy/artisan", _printEnv)
+	refused(t, other, "run `rig up`", "../copy/artisan", "test")
+
+	checkUnknownCheckouts(t, other)
+	refused(t, other, "hides its arguments", "-d", "variables_order=GPC", "artisan", "test")
+	refused(t, other, "hides its arguments", "-d", "register_argc_argv=0", "artisan", "test")
+
+	a := newApp(t, toolchain, core.EnvProcess, true)
+	refused(t, a, "not supported", "artisan", "dusk")
+	for name, content := range map[string]string{
+		"forced":  `<phpunit><php><env name="DB_DATABASE" value="shop" force="true"/></php></phpunit>`,
+		"server":  `<phpunit><php><server name="REDIS_DB" value="0"/></php></phpunit>`,
+		"cache":   `<phpunit><php><server name="APP_CONFIG_CACHE" value="x"/></php></phpunit>`,
+		"mail":    `<phpunit><php><env name="MAIL_MAILER" value="smtp" force="true"/></php></phpunit>`,
+		"invalid": `<phpunit>`,
+	} {
+		a.write(t, name+".xml", content)
+		refused(t, a, name+".xml", "vendor/bin/phpunit", "--configuration="+name+".xml")
+		refused(t, a, name+".xml", "vendor/bin/phpunit", "-c", name+".xml")
+		refused(t, a, name+".xml", "vendor/bin/phpunit", "--conf", name+".xml")
+		refused(t, a, name+".xml", "vendor/bin/phpunit", "--config="+name+".xml")
+	}
+	a.write(t, "phpunit.xml", `<phpunit><php><server name="DB_URL" value="x"/></php></phpunit>`)
+	refused(t, a, "phpunit.xml sets DB_URL", "artisan", "test")
+}
+
 func TestGuard(t *testing.T) {
 	t.Parallel()
 	toolchain := newServers(t).toolchain
@@ -265,40 +325,6 @@ func TestGuard(t *testing.T) {
 
 	t.Run("refusals", func(t *testing.T) {
 		t.Parallel()
-		unprovisioned := newApp(t, toolchain, core.EnvProcess, false)
-		if _, err := unprovisioned.php(t, unprovisioned.root, nil, "artisan", "about"); err != nil {
-			t.Errorf("an ordinary command before up: %v", err)
-		}
-		refused := func(a *app, want string, args ...string) {
-			t.Helper()
-			seen, err := a.php(t, a.root, nil, args...)
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("%v: got %v and %v, want an error with %q", args, err, seen, want)
-			}
-		}
-		refused(unprovisioned, "run `rig up`", "vendor/bin/phpunit")
-
-		// A checkout rig never looked at, with a shell from one that it did.
-		other := newApp(t, toolchain, core.EnvProcess, true)
-		other.write(t, "../copy/rig.toml", "")
-		other.write(t, "../copy/.git/HEAD", "")
-		other.write(t, "../copy/artisan", _printEnv)
-		refused(other, "run `rig up`", "../copy/artisan", "test")
-
-		a := newApp(t, toolchain, core.EnvProcess, true)
-		refused(a, "not supported", "artisan", "dusk")
-		for name, content := range map[string]string{
-			"forced":  `<phpunit><php><env name="DB_DATABASE" value="shop" force="true"/></php></phpunit>`,
-			"server":  `<phpunit><php><server name="REDIS_DB" value="0"/></php></phpunit>`,
-			"cache":   `<phpunit><php><server name="APP_CONFIG_CACHE" value="x"/></php></phpunit>`,
-			"mail":    `<phpunit><php><env name="MAIL_MAILER" value="smtp" force="true"/></php></phpunit>`,
-			"invalid": `<phpunit>`,
-		} {
-			a.write(t, name+".xml", content)
-			refused(a, name+".xml", "vendor/bin/phpunit", "--configuration="+name+".xml")
-			refused(a, name+".xml", "vendor/bin/phpunit", "-c", name+".xml")
-		}
-		a.write(t, "phpunit.xml", `<phpunit><php><server name="DB_URL" value="x"/></php></phpunit>`)
-		refused(a, "phpunit.xml sets DB_URL", "artisan", "test")
+		checkRefusals(t, toolchain)
 	})
 }
