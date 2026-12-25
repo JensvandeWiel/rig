@@ -20,6 +20,9 @@ import (
 var _ core.Framework = Laravel{}
 
 const (
+	_php     = "php"
+	_artisan = "artisan"
+
 	_defaultPostgres = "18"
 	_defaultMySQL    = "8.4"
 	_defaultValkey   = "9"
@@ -32,7 +35,7 @@ type Laravel struct{}
 func (Laravel) Name() string { return "laravel" }
 
 // Runtimes implements [core.Framework].
-func (Laravel) Runtimes() []string { return []string{"php", "js"} }
+func (Laravel) Runtimes() []string { return []string{_php, "js"} }
 
 // ManagedEnv implements [core.Framework].
 func (Laravel) ManagedEnv() []string {
@@ -83,8 +86,8 @@ func (l Laravel) Tests(cfg core.Config, instance core.Instance) core.TestPlan {
 		// A cached configuration would send tests to development data.
 		NoCache:     []string{"APP_CONFIG_CACHE"},
 		Scripts:     []string{"phpunit", "pest", "paratest", "phpunit-wrapper"},
-		Commands:    map[string][]string{"artisan": {"test"}},
-		Refused:     map[string][]string{"artisan": {"dusk"}},
+		Commands:    map[string][]string{_artisan: {"test"}},
+		Refused:     map[string][]string{_artisan: {"dusk"}},
 		ConfigFiles: []string{"phpunit.xml", "phpunit.dist.xml", "phpunit.xml.dist"},
 		// One that applies after the guard would undo it.
 		Unforced: []string{"DB_*", "REDIS_*", "MAIL_MAILER", "APP_CONFIG_CACHE"},
@@ -119,6 +122,19 @@ func (l Laravel) Tests(cfg core.Config, instance core.Instance) core.TestPlan {
 	}
 	set("MAIL_MAILER", "array")
 	return plan
+}
+
+// Setup implements [core.Framework].
+func (Laravel) Setup(core.Config) core.Setup {
+	return core.Setup{
+		EnvFile: ".env", EnvTemplate: ".env.example",
+		Steps: []core.Step{{
+			Name: "app-key", Args: []string{_php, _artisan, "key:generate", "--ansi"},
+			IfUnset: "APP_KEY",
+		}},
+		Migrate:  []string{_php, _artisan, "migrate"},
+		SeedArgs: []string{"--seed"},
+	}
 }
 
 // LogSources implements [core.Framework].
@@ -191,7 +207,7 @@ func services(cfg *core.Config, env map[string]string) {
 }
 
 func addPHPExtension(cfg *core.Config, name string) {
-	section := cfg.Sections["php"]
+	section := cfg.Sections[_php]
 	if section == nil {
 		return
 	}

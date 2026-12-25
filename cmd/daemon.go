@@ -25,8 +25,7 @@ const (
 
 // Daemon is what the commands ask of the daemon.
 type Daemon interface {
-	// Processes lists what runs for an instance, or everything when it is empty.
-	Processes(ctx context.Context, instance string) ([]core.ProcessStatus, error)
+	core.Supervision
 	Logs(
 		ctx context.Context, instance string, processes []string, after uint64, limit int,
 	) ([]core.LogEntry, error)
@@ -39,6 +38,7 @@ type instanceStatus struct {
 	Root      string               `json:"root"`
 	Ports     map[string]int       `json:"ports"`
 	Processes []core.ProcessStatus `json:"processes"`
+	project   string
 }
 
 func (c *cli) daemonCommand() *cobra.Command {
@@ -70,8 +70,7 @@ func (c *cli) statusCommand() *cobra.Command {
 				return err
 			}
 			for i := range instances {
-				instances[i].Processes, err = c.opts.Daemon.Processes(cmd.Context(), instances[i].ID)
-				if err != nil {
+				if err = c.processesOf(cmd.Context(), &instances[i]); err != nil {
 					return err
 				}
 			}
@@ -80,6 +79,21 @@ func (c *cli) statusCommand() *cobra.Command {
 	}
 	command.Flags().BoolVar(&all, "all", false, "show every instance on this machine")
 	return command
+}
+
+// processesOf adds what runs for an instance, with the servers of its project.
+func (c *cli) processesOf(ctx context.Context, instance *instanceStatus) error {
+	for _, owner := range []string{instance.ID, instance.project} {
+		if owner == "" {
+			continue
+		}
+		processes, err := c.opts.Daemon.Processes(ctx, owner)
+		if err != nil {
+			return err
+		}
+		instance.Processes = append(instance.Processes, processes...)
+	}
+	return nil
 }
 
 func (c *cli) instances(ctx context.Context, all bool) ([]instanceStatus, error) {
@@ -100,7 +114,10 @@ func (c *cli) instances(ctx context.Context, all bool) ([]instanceStatus, error)
 	}
 	out := make([]instanceStatus, len(found))
 	for i, instance := range found {
-		out[i] = instanceStatus{ID: instance.ID, Name: instance.Name, Root: instance.Root, Ports: instance.Ports}
+		out[i] = instanceStatus{
+			ID: instance.ID, Name: instance.Name, Root: instance.Root, Ports: instance.Ports,
+			project: instance.ProjectID,
+		}
 	}
 	return out, nil
 }

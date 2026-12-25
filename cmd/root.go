@@ -23,6 +23,8 @@ const (
 // Runner replaces rig with a command. It returns only when that fails.
 type Runner interface {
 	Exec(ctx context.Context, args, env []string) error
+	// Run runs a command in dir and waits for it.
+	Run(ctx context.Context, dir string, args, env []string, stdout, stderr io.Writer) error
 }
 
 // Options is what the commands work with.
@@ -127,7 +129,7 @@ func (c *cli) root(ran *bool) *cobra.Command {
 	root.AddCommand(
 		c.initCommand(), c.lockCommand(), c.updateCommand(), c.approveCommand(),
 		c.envCommand(), c.shellCommand(), c.execCommand(), c.direnvCommand(),
-		c.statusCommand(), c.logsCommand(), c.daemonCommand(),
+		c.upCommand(), c.downCommand(), c.statusCommand(), c.logsCommand(), c.daemonCommand(),
 	)
 	return root
 }

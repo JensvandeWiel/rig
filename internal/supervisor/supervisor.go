@@ -168,6 +168,32 @@ func (s *Supervisor) Stop(key core.ProcessKey) {
 	}
 }
 
+// StopInstance stops the processes of an instance and stops following its
+// files.
+func (s *Supervisor) StopInstance(instance string) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+
+	s.mu.Lock()
+	var stopping []*worker
+	for _, workers := range []map[core.ProcessKey]*worker{s.workers, s.followers} {
+		for key, w := range workers {
+			if key.Instance == instance {
+				stopping = append(stopping, w)
+				delete(workers, key)
+			}
+		}
+	}
+	s.mu.Unlock()
+	// Cancel all first, so that they stop at the same time.
+	for _, w := range stopping {
+		w.cancel()
+	}
+	for _, w := range stopping {
+		<-w.done
+	}
+}
+
 // Close stops all processes and waits for them. Nothing starts afterwards.
 func (s *Supervisor) Close() {
 	s.lifecycle.Lock()

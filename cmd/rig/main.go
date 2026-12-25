@@ -70,6 +70,9 @@ func run(ctx context.Context) (int, error) {
 		Runtimes:   []core.Runtime{lang.PHP{GuardDir: filepath.Join(stateDir, "guard")}, lang.JavaScript{}},
 		Services:   []core.ServiceDriver{service.Postgres{Runner: runner}, service.Valkey{}},
 		Version:    cmd.Version,
+		StateDir:   stateDir,
+
+		CreateSQLite: service.CreateSQLite,
 	})
 	return cmd.Run(ctx, cmd.Options{
 		App:    app,

@@ -10,7 +10,7 @@ import (
 
 // Protocol is the version of the API. It changes when a client and a daemon of
 // different versions could no longer understand each other.
-const Protocol = 1
+const Protocol = 2
 
 // The files of the daemon in the state directory. The socket's name is short,
 // because its whole path may not be long.
@@ -29,6 +29,9 @@ const (
 	_pathRecords   = "/v1/records"
 	_pathProcesses = "/v1/processes"
 	_pathLogs      = "/v1/logs"
+	_pathStart     = "/v1/start"
+	_pathFollow    = "/v1/follow"
+	_pathStop      = "/v1/stop"
 )
 
 // ErrRunning means that another daemon serves this state directory.
@@ -60,6 +63,15 @@ type hello struct {
 	level
 
 	Version string `json:"version"`
+}
+
+type follow struct {
+	Instance string         `json:"instance"`
+	Source   core.LogSource `json:"source"`
+}
+
+type instanceOnly struct {
+	Instance string `json:"instance"`
 }
 
 type envrc struct {

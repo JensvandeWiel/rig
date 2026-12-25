@@ -54,6 +54,8 @@ type Framework interface {
 	ManagedEnv() []string
 	// Env is what the framework sets for an instance.
 	Env(cfg Config, instance Instance) []EnvVar
+	// Setup says what has to happen before the processes can run.
+	Setup(cfg Config) Setup
 	// LogSources lists the log files the application writes itself.
 	LogSources(instance Instance) []LogSource
 	// Tests says how to tell a test run and what keeps it away from

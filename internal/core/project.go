@@ -31,8 +31,15 @@ type Deps struct {
 	Services   []ServiceDriver
 	// Version is the version of this rig.
 	Version string
+	// StateDir holds the data of the services.
+	StateDir string
+	// CreateSQLite creates the database file of a project without a database
+	// service.
+	CreateSQLite func(root string) (bool, error)
 	// PortFree reports whether a port can be listened on. Nil tries it.
 	PortFree func(port int) bool
+	// Listening reports whether something answers on a port. Nil tries it.
+	Listening func(port int) bool
 }
 
 // App holds the use cases.

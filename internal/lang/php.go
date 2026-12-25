@@ -108,8 +108,17 @@ func (PHP) Toolchain(cfg core.Config) ([]core.Tool, error) {
 	}
 	return []core.Tool{
 		{Name: _php, Version: cfg.Toolchain[_php], Extensions: extensions},
-		{Name: "composer"},
+		{Name: _composer},
 	}, nil
+}
+
+// Install implements [core.Installer].
+func (PHP) Install(core.Config) []core.Step {
+	return []core.Step{{
+		Name: _composer, Args: []string{_composer, _install, "--no-interaction"},
+		Needs: "composer.json", Creates: "vendor/autoload.php",
+		Inputs: []string{"composer.json", "composer.lock"},
+	}}
 }
 
 // Configure implements [core.Runtime].

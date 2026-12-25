@@ -213,6 +213,8 @@ func (fakeFramework) Env(_ core.Config, instance core.Instance) []core.EnvVar {
 	return []core.EnvVar{{Name: "DB_DATABASE", Value: instance.Database(), Source: "web"}}
 }
 
+func (fakeFramework) Setup(core.Config) core.Setup { return core.Setup{} }
+
 func (fakeFramework) LogSources(core.Instance) []core.LogSource { return nil }
 
 func (fakeFramework) Tests(_ core.Config, instance core.Instance) core.TestPlan {

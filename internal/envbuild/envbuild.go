@@ -68,6 +68,10 @@ func Export(base []string, resolved core.Resolved) string {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		b.WriteString("export " + name + "=" + quote(values[name]) + "\n")
 	}
+	if resolved.Stamp != "" {
+		// Only direnv has watch_file.
+		b.WriteString("! command -v watch_file >/dev/null || watch_file " + quote(resolved.Stamp) + "\n")
+	}
 	env := resolved.Toolchain
 	if len(env.Path) > 0 {
 		b.WriteString("export " + _path + "=" + quote(strings.Join(env.Path, ":")) + `"${PATH:+:$PATH}"` + "\n")

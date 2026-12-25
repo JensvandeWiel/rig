@@ -92,6 +92,29 @@ func (c *Client) Processes(ctx context.Context, instance string) ([]core.Process
 	return out, err
 }
 
+// Start has the daemon start a process, starting a daemon first when needed.
+func (c *Client) Start(ctx context.Context, spec core.ProcessSpec) error {
+	return c.post(ctx, _pathStart, spec)
+}
+
+// Follow has the daemon copy a file into the logs of an instance.
+func (c *Client) Follow(ctx context.Context, instance string, source core.LogSource) error {
+	return c.post(ctx, _pathFollow, follow{Instance: instance, Source: source})
+}
+
+// Stop stops everything of an instance. Without a daemon nothing runs.
+func (c *Client) Stop(ctx context.Context, instance string) error {
+	var daemon hello
+	err := c.send(ctx, http.MethodGet, _pathHello, nil, &daemon)
+	if errors.Is(err, errDown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return c.post(ctx, _pathStop, instanceOnly{Instance: instance})
+}
+
 // Logs returns the lines of an instance after a sequence number, with a limit
 // only the newest ones. It does not start a daemon.
 func (c *Client) Logs(

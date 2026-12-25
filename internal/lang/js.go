@@ -26,6 +26,10 @@ const (
 	_pnpm = "pnpm"
 	_yarn = "yarn"
 
+	_composer = "composer"
+	_install  = "install"
+	_frozen   = "--frozen-lockfile"
+
 	_defaultNode = "24"
 	_defaultBun  = "1"
 	_defaultPNPM = "10"
@@ -117,6 +121,41 @@ func (JavaScript) Toolchain(cfg core.Config) ([]core.Tool, error) {
 		tools[i] = core.Tool{Name: name, Version: cfg.Toolchain[name]}
 	}
 	return tools, nil
+}
+
+// Install implements [core.Installer]. A lock file is installed as it is.
+func (JavaScript) Install(cfg core.Config) []core.Step {
+	if !uses(cfg) {
+		return nil
+	}
+	chosen, err := choice(cfg.Sections[_js])
+	if err != nil {
+		return nil
+	}
+	args, locks := install(cfg, chosen.manager)
+	return []core.Step{{
+		Name: _js, Args: args, Needs: "package.json", Creates: "node_modules",
+		Inputs: append(locks, "package.json"),
+	}}
+}
+
+// install returns the command that installs from the lock files of a package
+// manager, and the names of those files.
+func install(cfg core.Config, manager string) ([]string, []string) {
+	switch manager {
+	case _pnpm:
+		return []string{_pnpm, _install, _frozen}, []string{"pnpm-lock.yaml"}
+	case _yarn:
+		frozen := _frozen
+		if cfg.Toolchain[_yarn] != "1" {
+			frozen = "--immutable"
+		}
+		return []string{_yarn, _install, frozen}, []string{"yarn.lock"}
+	case _bun:
+		return []string{_bun, _install, _frozen}, []string{"bun.lock", "bun.lockb"}
+	default:
+		return []string{_npm, "ci"}, []string{"package-lock.json"}
+	}
 }
 
 // RunScript implements [core.ScriptRunner].

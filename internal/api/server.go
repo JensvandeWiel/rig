@@ -41,6 +41,9 @@ type Supervisor interface {
 	Reap(ctx context.Context) error
 	// Close stops all processes and waits for them.
 	Close()
+	Start(ctx context.Context, spec core.ProcessSpec) error
+	Follow(ctx context.Context, instance string, source core.LogSource)
+	StopInstance(instance string)
 }
 
 // ServerOptions configures [Serve].
@@ -164,6 +167,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST "+_pathApprovals, s.handle(s.approve))
 	mux.HandleFunc("POST "+_pathEnvrc, s.handle(s.recordEnvrc))
 	mux.HandleFunc("POST "+_pathRecords, s.handle(s.save))
+	mux.HandleFunc("POST "+_pathStart, s.handle(s.start))
+	mux.HandleFunc("POST "+_pathFollow, s.handle(s.follow))
+	mux.HandleFunc("POST "+_pathStop, s.handle(s.stopInstance))
 	mux.HandleFunc("GET "+_pathProcesses, s.handle(s.processes))
 	mux.HandleFunc("GET "+_pathLogs, s.handle(s.logs))
 	return mux
@@ -245,6 +251,32 @@ func (s *server) save(r *http.Request) (any, error) {
 }
 
 // processes lists those of one instance, or all.
+func (s *server) start(r *http.Request) (any, error) {
+	spec, err := body[core.ProcessSpec](r)
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, s.opts.Supervisor.Start(r.Context(), spec)
+}
+
+func (s *server) follow(r *http.Request) (any, error) {
+	in, err := body[follow](r)
+	if err != nil {
+		return nil, err
+	}
+	s.opts.Supervisor.Follow(r.Context(), in.Instance, in.Source)
+	return struct{}{}, nil
+}
+
+func (s *server) stopInstance(r *http.Request) (any, error) {
+	in, err := body[instanceOnly](r)
+	if err != nil {
+		return nil, err
+	}
+	s.opts.Supervisor.StopInstance(in.Instance)
+	return struct{}{}, nil
+}
+
 func (s *server) processes(r *http.Request) (any, error) {
 	instance := r.URL.Query().Get("instance")
 	out := s.opts.Supervisor.Status()

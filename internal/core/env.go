@@ -33,6 +33,8 @@ type Resolved struct {
 	// Managed are the names rig owns. A trailing "*" matches any rest. Values
 	// inherited under these names may belong to another checkout.
 	Managed []string `json:"managed,omitempty"`
+	// Stamp is a file that `up` touches, for direnv to watch.
+	Stamp string `json:"stamp,omitempty"`
 }
 
 // MatchesManaged reports whether name is one of the managed names.
@@ -77,6 +79,7 @@ func (a *App) Environment(ctx context.Context, dir string) (Resolved, error) {
 		return Resolved{}, err
 	}
 	resolved := Resolved{Toolchain: toolchain, Mode: project.Config.Env.Mode, Variables: variables}
+	resolved.Stamp = stateFile(project.Checkout, _stampFile)
 	if resolved.Mode != EnvOff {
 		resolved.Managed = managedNames(project.Framework, project.Runtimes)
 	}

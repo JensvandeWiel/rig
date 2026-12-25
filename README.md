@@ -6,8 +6,9 @@ and HTTPS address. Many run at once, so several coding agents can work in
 parallel on one machine. It uses Nix and no containers. It is a
 [Rotaros](https://github.com/JensvandeWiel/rig) product.
 
-**Status: early development.** `rig` can lock a toolchain and run commands with
-it. It does not start services yet. See [DESIGN.md](DESIGN.md).
+**Status: early development.** `rig` can lock a toolchain, start a project's
+services and processes, and keep its tests away from development data. Worktrees,
+HTTPS, MySQL and Mailpit are not there yet. See [DESIGN.md](DESIGN.md).
 
 ## Usage
 
@@ -16,14 +17,21 @@ In an existing Laravel project that is a git repository:
 ```sh
 rig init            # write rig.toml and rig.lock
 rig approve         # read them, then allow them on this machine
+rig up              # install, start services and processes, migrate
+rig down            # stop them
 rig exec -- php -v  # or: rig shell
 rig direnv          # load the toolchain when you enter the folder
 rig status          # this checkout's ports and processes; --all for every one
 rig logs -f         # follow the logs of its processes
 ```
 
-`rig approve` and `rig direnv` start a background daemon when none runs. It is
-the only one that writes `rig`'s registry. Its own messages are in
+`rig up` also installs dependencies from the lock files, creates `.env` and
+`APP_KEY` when they are missing, and seeds the database the first time. It can be
+run again at any time: it restarts everything with the current configuration and
+repeats only the steps whose input changed.
+
+`rig approve`, `rig direnv` and `rig up` start a background daemon when none
+runs. It runs the processes and is the only one that writes `rig`'s registry. Its own messages are in
 `~/.local/state/rig/daemon.log`, and `status` and `logs` work without it.
 
 In a `rig` shell, PHP loads a small guard before every program. It gives the

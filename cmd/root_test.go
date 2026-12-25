@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/JensvandeWiel/rig/internal/git"
 	"github.com/JensvandeWiel/rig/internal/lang"
 	"github.com/JensvandeWiel/rig/internal/registry"
+	"github.com/JensvandeWiel/rig/internal/service"
 )
 
 type fakeProvider struct{}
@@ -31,7 +33,15 @@ func (fakeProvider) Environment(context.Context, core.ProviderLock) (core.Enviro
 	return core.Environment{Path: []string{"/toolchain"}}, nil
 }
 
-type fakeRunner struct{ args, env []string }
+type fakeRunner struct {
+	args, env []string
+	ran       []string
+}
+
+func (r *fakeRunner) Run(_ context.Context, _ string, args, _ []string, _, _ io.Writer) error {
+	r.ran = append(r.ran, strings.Join(args, " "))
+	return nil
+}
 
 func (r *fakeRunner) Exec(_ context.Context, args, env []string) error {
 	r.args, r.env = args, env
@@ -48,6 +58,18 @@ func (d *fakeDaemon) Processes(context.Context, string) ([]core.ProcessStatus, e
 	return d.processes, nil
 }
 
+func (d *fakeDaemon) Start(_ context.Context, spec core.ProcessSpec) error {
+	d.processes = append(d.processes, core.ProcessStatus{Key: spec.Key, State: core.ProcessRunning})
+	return nil
+}
+
+func (d *fakeDaemon) Follow(context.Context, string, core.LogSource) error { return nil }
+
+func (d *fakeDaemon) Stop(_ context.Context, instance string) error {
+	d.processes = slices.DeleteFunc(d.processes, func(p core.ProcessStatus) bool { return p.Key.Instance == instance })
+	return nil
+}
+
 func (d *fakeDaemon) Logs(
 	_ context.Context, _ string, _ []string, after uint64, limit int,
 ) ([]core.LogEntry, error) {
@@ -57,6 +79,18 @@ func (d *fakeDaemon) Logs(
 	}
 	return out, nil
 }
+
+// fakeDriver stands for a PostgreSQL server.
+type fakeDriver struct{}
+
+func (fakeDriver) Kind() core.ServiceKind             { return core.ServicePostgres }
+func (fakeDriver) CheckSettings(map[string]any) error { return nil }
+
+func (fakeDriver) Prepare(context.Context, core.ServiceInstance, core.Instance) (core.ProcessSpec, error) {
+	return core.ProcessSpec{Args: []string{"postgres"}}, nil
+}
+
+func (fakeDriver) Provision(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
 type session struct {
 	daemon  *fakeDaemon
@@ -94,7 +128,13 @@ func newSession(t *testing.T) *session {
 			Provider:   fakeProvider{},
 			Frameworks: []core.Framework{framework.Laravel{}},
 			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
+			Services:   []core.ServiceDriver{fakeDriver{}},
 			Version:    cmd.Version,
+			StateDir:   filepath.Join(dir, "state"),
+
+			CreateSQLite: service.CreateSQLite,
+			PortFree:     func(int) bool { return true },
+			Listening:    func(int) bool { return true },
 		}),
 		Runner:      s.runner,
 		Daemon:      s.daemon,
@@ -153,7 +193,7 @@ func TestFromInitToExec(t *testing.T) {
 		t.Errorf("export %q", &s.stdout)
 	}
 	s.expect(t, 0, "", "env", "--export", "bash", "--no-toolchain")
-	if s.stdout.Len() != 0 {
+	if strings.Contains(s.stdout.String(), "export ") {
 		t.Errorf("--no-toolchain exported %q", &s.stdout)
 	}
 	s.expect(t, 0, "", "direnv")
