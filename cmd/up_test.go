@@ -156,6 +156,7 @@ func TestUpSeedsASQLiteFileOnce(t *testing.T) {
 	if !seeds() {
 		t.Error("a new file was not seeded")
 	}
+	s.write(t, "database/database.sqlite", "data")
 	copied := s.options.Dir + "-copy"
 	if err := os.CopyFS(copied, os.DirFS(s.options.Dir)); err != nil {
 		t.Fatal(err)
@@ -172,5 +173,30 @@ func TestUpSeedsASQLiteFileOnce(t *testing.T) {
 	}
 	if !seeds() {
 		t.Error("a file made anew was not seeded")
+	}
+}
+
+// A project that rig is new to keeps the data it has.
+func TestUpDoesNotSeedData(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.write(t, "database/database.sqlite", "data")
+	s.write(t, ".env", "APP_KEY=set\n")
+	if err := os.Chmod(filepath.Join(s.options.Dir, ".env"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.expect(t, 0, "", "init")
+	s.expect(t, 0, "y\n", "approve")
+	s.options.Environ = append(s.options.Environ, "API_TOKEN=secret", "SSH_AUTH_SOCK=/agent")
+	if ran := s.up(t); !slices.Contains(ran, "php artisan migrate") {
+		t.Errorf("ran %q", ran)
+	}
+	// Steps run scripts of dependencies, which need no secrets of the shell.
+	if !slices.Contains(s.runner.env, "SSH_AUTH_SOCK=/agent") || slices.Contains(s.runner.env, "API_TOKEN=secret") {
+		t.Errorf("the steps got %q", s.runner.env)
+	}
+	info, err := os.Stat(filepath.Join(s.options.Dir, ".env"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf(".env can be read by others: %v %v", info, err)
 	}
 }

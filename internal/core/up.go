@@ -29,7 +29,8 @@ const (
 	_stepsFile = "steps.json"
 	_stampFile = "stamp"
 	// _seedStep is the name under which seeding is recorded.
-	_seedStep = "seed"
+	_seedStep    = "seed"
+	_seedPending = "pending"
 )
 
 // Step is a command that sets a checkout up. It runs again only when what it
@@ -113,7 +114,7 @@ type up struct {
 	env      Resolved
 	// done maps the name of a step to what it last ran with.
 	done map[string]string
-	// madeSQLite says that the database file was not there.
+	// madeSQLite says that the database file was not there, or empty.
 	madeSQLite bool
 }
 
@@ -248,8 +249,9 @@ func (u *up) envFile(setup Setup) error {
 	case strings.Contains(changed, _blockBegin):
 		changed = RestoreEnvFile(changed)
 	}
-	// In file mode it is written again, so that nobody else can read it.
-	if !created && changed == string(content) && u.env.Mode != EnvFile {
+	// Unless the file is the user's job, it is written again even unchanged: it
+	// holds keys, and nobody else may read it.
+	if content == nil || u.env.Mode == EnvOff && !created && changed == string(content) {
 		return nil
 	}
 	return writeSecretFile(root, setup.EnvFile, []byte(changed))
@@ -454,6 +456,11 @@ func (u *up) migrate(ctx context.Context, setup Setup) error {
 	}
 	args := setup.Migrate
 	if u.unseeded(key) {
+		// Noted first: seeding that fails is tried again, although the database
+		// is no longer empty then.
+		if err = u.record(seed.Name, _seedPending); err != nil {
+			return err
+		}
 		args = slices.Concat(args, setup.SeedArgs)
 	}
 	u.opts.Notify("Running " + strings.Join(args, " ") + " ...")
@@ -465,12 +472,12 @@ func (u *up) migrate(ctx context.Context, setup Setup) error {
 
 // unseeded reports whether the database still has to be seeded. A server has a
 // new one for new names or passwords. A SQLite file travels with a copy of the
-// checkout, with its data.
+// checkout, with its data, and one that has data is left as it is.
 func (u *up) unseeded(key string) bool {
 	if _, server := databaseServer(u.project.Config); server {
 		return u.done[_seedStep] != key
 	}
-	return u.madeSQLite || u.done[_seedStep] == ""
+	return u.madeSQLite || u.done[_seedStep] == _seedPending
 }
 
 func (u *up) startProcesses(ctx context.Context) error {

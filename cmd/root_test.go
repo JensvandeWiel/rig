@@ -38,7 +38,8 @@ type fakeRunner struct {
 	ran       []string
 }
 
-func (r *fakeRunner) Run(_ context.Context, _ string, args, _ []string, _, _ io.Writer) error {
+func (r *fakeRunner) Run(_ context.Context, _ string, args, env []string, _, _ io.Writer) error {
+	r.env = env
 	r.ran = append(r.ran, strings.Join(args, " "))
 	return nil
 }

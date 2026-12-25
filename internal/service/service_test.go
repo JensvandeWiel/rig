@@ -118,10 +118,20 @@ func TestOnlyTheToolchainsServersRun(t *testing.T) {
 func TestCreateSQLite(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	for _, want := range []bool{true, false} {
-		made, err := service.CreateSQLite(root)
-		if err != nil || made != want {
-			t.Errorf("made=%t, want %t, %v", made, want, err)
+	// An empty file counts as a new one; one with data does not.
+	for _, step := range []struct {
+		write string
+		want  bool
+	}{{want: true}, {want: true}, {write: "data", want: false}} {
+		if step.write != "" {
+			path := filepath.Join(root, "database", "database.sqlite")
+			if err := os.WriteFile(path, []byte(step.write), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		empty, err := service.CreateSQLite(root)
+		if err != nil || empty != step.want {
+			t.Errorf("after %q: empty=%t, want %t, %v", step.write, empty, step.want, err)
 		}
 	}
 	// A link must not lead the file out of the project.

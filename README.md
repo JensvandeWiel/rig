@@ -26,7 +26,10 @@ rig logs -f         # follow the logs of its processes
 ```
 
 `rig up` also installs dependencies from the lock files, creates `.env` and
-`APP_KEY` when they are missing, and seeds the database the first time. It can be
+`APP_KEY` when they are missing, and seeds an empty database. Composer, the
+package manager and `artisan` get a clean environment from it, with only
+`SSH_AUTH_SOCK` and `COMPOSER_AUTH` of your shell: put other tokens in their own
+configuration files, or install with `rig exec`. It can be
 run again at any time: it restarts everything with the current configuration and
 repeats only the steps whose input changed.
 

@@ -14,7 +14,7 @@ import (
 	"github.com/JensvandeWiel/rig/internal/envbuild"
 )
 
-// host runs the steps of `up` in the caller's shell environment.
+// host runs the steps of `up`.
 type host struct {
 	runner  Runner
 	environ []string
@@ -27,7 +27,15 @@ func (h host) Environ(env core.Resolved) []string {
 }
 
 func (h host) Run(ctx context.Context, dir string, args []string, env core.Resolved) error {
-	return h.runner.Run(ctx, dir, args, envbuild.Merge(h.environ, env), h.output, h.output)
+	// Composer and the package manager run scripts of dependencies, which get
+	// no secrets of the shell but the two that installing needs.
+	base := envbuild.Clean(h.environ)
+	for _, entry := range h.environ {
+		if strings.HasPrefix(entry, "SSH_AUTH_SOCK=") || strings.HasPrefix(entry, "COMPOSER_AUTH=") {
+			base = append(base, entry)
+		}
+	}
+	return h.runner.Run(ctx, dir, args, envbuild.Merge(base, env), h.output, h.output)
 }
 
 func (c *cli) upCommand() *cobra.Command {

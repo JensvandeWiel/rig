@@ -12,7 +12,7 @@ import (
 const _projectDirPerm = 0o755
 
 // CreateSQLite creates the database file of a project without a database
-// service, when it is not there. It stays inside the checkout, whatever links
+// service, when it is not there, and reports whether the database is empty. It stays inside the checkout, whatever links
 // the repository has.
 func CreateSQLite(root string) (bool, error) {
 	checkout, err := os.OpenRoot(root)
@@ -26,7 +26,11 @@ func CreateSQLite(root string) (bool, error) {
 	}
 	file, err := checkout.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, _filePerm)
 	if errors.Is(err, fs.ErrExist) {
-		return false, nil
+		info, statErr := checkout.Stat(name)
+		if statErr != nil {
+			return false, fmt.Errorf("look at %s: %w", name, statErr)
+		}
+		return info.Size() == 0, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("create %s: %w", name, err)
