@@ -84,6 +84,19 @@ func (w *world) current() *supervisor.Supervisor {
 	return w.supervisor
 }
 
+// listening waits until a daemon answers. Its socket is there a moment before.
+func (w *world) listening(t *testing.T) {
+	t.Helper()
+	eventually(t, "the daemon", func() bool {
+		var dialer net.Dialer
+		connection, err := dialer.DialContext(t.Context(), "unix", filepath.Join(w.dir, "rig.sock"))
+		if err != nil {
+			return false
+		}
+		return connection.Close() == nil
+	})
+}
+
 // client returns a client that starts daemons of the current protocol.
 func (w *world) client(t *testing.T, protocol int) *api.Client {
 	t.Helper()
@@ -225,10 +238,7 @@ func TestProtocolVersions(t *testing.T) {
 	w := newWorld(t)
 	w.serve(t, 1)
 	older := w.current()
-	eventually(t, "the daemon", func() bool {
-		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
-		return err == nil
-	})
+	w.listening(t)
 	spec := core.ProcessSpec{Key: core.ProcessKey{Instance: "i", Name: "web"}, Shell: "exec sleep 60", Dir: w.dir}
 	if err := older.Start(t.Context(), spec); err != nil {
 		t.Fatal(err)
@@ -254,10 +264,7 @@ func TestOnlyANewerClientStopsTheDaemon(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.serve(t, 2)
-	eventually(t, "the daemon", func() bool {
-		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
-		return err == nil
-	})
+	w.listening(t)
 	web := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -297,10 +304,7 @@ func TestANewerRegistryReplacesTheDaemon(t *testing.T) {
 			return errors.New("asked for a new daemon")
 		},
 	})
-	eventually(t, "the daemon", func() bool {
-		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
-		return err == nil
-	})
+	w.listening(t)
 	err := api.NewRegistry(w.registry, upgraded).RecordEnvrc(t.Context(), "p", "h")
 	if err == nil || w.spawned != 1 {
 		t.Errorf("%d started, %v", w.spawned, err)
@@ -339,6 +343,41 @@ func TestReadingWhileTheDaemonIsReplaced(t *testing.T) {
 	}
 	close(stop)
 	group.Wait()
+}
+
+// A daemon that stops while being asked is like none.
+func TestADaemonThatHangsUpIsDown(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "unix", filepath.Join(w.dir, "rig.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	group.Go(func() {
+		for {
+			connection, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			if closeErr := connection.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+	})
+	t.Cleanup(func() {
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		group.Wait()
+	})
+	client := w.client(t, api.Protocol)
+	for range 50 {
+		if got, listErr := client.Processes(t.Context(), ""); listErr != nil || len(got) != 0 {
+			t.Fatal(got, listErr)
+		}
+	}
 }
 
 func TestASocketPathThatIsTooLong(t *testing.T) {

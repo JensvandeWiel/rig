@@ -229,12 +229,17 @@ func (c *Client) replace(ctx context.Context, daemon hello) error {
 }
 
 // gone reports whether there was no daemon to answer, or one that stopped
-// while being asked.
+// while being asked. Once connected, any failure to get an answer means the
+// latter: the errors for it differ by platform and moment, and not all of them
+// can be told apart.
 func gone(err error) bool {
-	ends := []error{
-		fs.ErrNotExist, syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EPIPE, io.EOF, io.ErrUnexpectedEOF,
+	if dial, ok := errors.AsType[*net.OpError](err); ok && dial.Op == "dial" {
+		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+			errors.Is(err, fs.ErrNotExist)
 	}
-	return slices.ContainsFunc(ends, func(end error) bool { return errors.Is(err, end) })
+	// A socket path that cannot be used is no daemon's doing.
+	_, coded := errors.AsType[*core.Error](err)
+	return !coded
 }
 
 // send makes one request and decodes the answer into out.
@@ -253,7 +258,7 @@ func (c *Client) send(ctx context.Context, method, path string, in, out any) err
 		return fmt.Errorf("ask the daemon: %w", err)
 	}
 	response, err := c.http.Do(request)
-	if gone(err) {
+	if err != nil && ctx.Err() == nil && gone(err) {
 		return errDown
 	}
 	if err != nil {
