@@ -436,3 +436,19 @@ func TestStartedProcessesCarryTheirToken(t *testing.T) {
 		return envErr == nil && found
 	})
 }
+
+func TestAProcessChoosesItsStopSignal(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	patient := w.stopping(t, _timeout)
+	spec := w.spec("db", `trap "" TERM; trap "echo fast; exit" INT; echo $$ > child; while :; do sleep 0.05; done`)
+	spec.StopSignal = syscall.SIGINT
+	if err := patient.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	w.pidFrom(t, "child")
+	patient.Stop(spec.Key)
+	if !slices.Contains(w.text(t, "db"), "stdout fast") {
+		t.Errorf("log %q", w.text(t, "db"))
+	}
+}

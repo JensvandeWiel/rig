@@ -118,7 +118,7 @@ func lacking(cfg Config, instance Instance) []string {
 	var secrets, out []string
 	if kind, ok := databaseServer(cfg); ok {
 		ports = append(ports, kind.String())
-		secrets = append(secrets, RoleDev, RoleTest, RoleRead)
+		secrets = append(secrets, RoleAdmin, RoleDev, RoleTest, RoleRead)
 	}
 	if _, ok := cfg.Services[ServiceValkey]; ok {
 		ports = append(ports, ServiceValkey.String())

@@ -2,6 +2,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -334,7 +335,7 @@ func (s *Supervisor) supervise(
 	note := s.emit(ctx, spec.Key, _streamRig)
 	var restarts []time.Time
 	for {
-		code, err := s.wait(ctx, process)
+		code, err := s.wait(ctx, process, cmp.Or(spec.StopSignal, syscall.SIGTERM))
 		for _, stream := range output {
 			stream.flush()
 		}
@@ -385,9 +386,9 @@ func (s *Supervisor) restart(
 }
 
 // wait waits for the process. When ctx is canceled it stops the group first:
-// SIGTERM, then SIGKILL for what is left when the time is up. Afterwards
+// the stop signal, then SIGKILL for what is left when the time is up. Afterwards
 // nothing of the group is left.
-func (s *Supervisor) wait(ctx context.Context, process core.Process) (int, error) {
+func (s *Supervisor) wait(ctx context.Context, process core.Process, stop syscall.Signal) (int, error) {
 	type result struct {
 		code int
 		err  error
@@ -402,7 +403,7 @@ func (s *Supervisor) wait(ctx context.Context, process core.Process) (int, error
 	select {
 	case got = <-exited:
 	case <-ctx.Done():
-		failures = append(failures, process.Signal(syscall.SIGTERM))
+		failures = append(failures, process.Signal(stop))
 		deadline := time.After(s.opts.StopTimeout)
 		select {
 		case got = <-exited:

@@ -24,6 +24,7 @@ import (
 	"github.com/JensvandeWiel/rig/internal/lang"
 	"github.com/JensvandeWiel/rig/internal/provider/nix"
 	"github.com/JensvandeWiel/rig/internal/registry"
+	"github.com/JensvandeWiel/rig/internal/service"
 	"github.com/JensvandeWiel/rig/internal/supervisor"
 )
 
@@ -66,6 +67,7 @@ func run(ctx context.Context) (int, error) {
 		Provider:   nix.New(nix.Options{Runner: runner, StateDir: stateDir, CacheDir: cacheDir}),
 		Frameworks: []core.Framework{framework.Laravel{}},
 		Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
+		Services:   []core.ServiceDriver{service.Postgres{Runner: runner}, service.Valkey{}},
 		Version:    cmd.Version,
 	})
 	return cmd.Run(ctx, cmd.Options{

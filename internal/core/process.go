@@ -23,6 +23,8 @@ type ProcessSpec struct {
 	Shell string
 	Dir   string
 	Env   []string
+	// StopSignal asks the process to stop; SIGTERM when zero.
+	StopSignal syscall.Signal
 }
 
 // ProcessState says what a supervised process is doing.

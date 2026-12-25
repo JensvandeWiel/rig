@@ -28,6 +28,7 @@ type Deps struct {
 	Provider   Provider
 	Frameworks []Framework
 	Runtimes   []Runtime
+	Services   []ServiceDriver
 	// Version is the version of this rig.
 	Version string
 	// PortFree reports whether a port can be listened on. Nil tries it.
@@ -96,6 +97,9 @@ func (a *App) resolve(p *Project) error {
 	}
 	p.Framework, p.Runtimes = framework, runtimes
 	if err = ValidateConfig(p.Config, framework, runtimes); err != nil {
+		return err
+	}
+	if err = a.checkServices(p.Config); err != nil {
 		return err
 	}
 	p.Tools = nil

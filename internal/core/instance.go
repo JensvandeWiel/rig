@@ -32,6 +32,8 @@ const (
 	RoleDev  = "rig_dev"
 	RoleTest = "rig_test"
 	RoleRead = "rig_read"
+	// RoleAdmin is the superuser of a project's server. Only rig uses it.
+	RoleAdmin = "rig_admin"
 	// SecretValkey is the password of an instance's Valkey.
 	SecretValkey = "valkey"
 )
@@ -229,7 +231,7 @@ func (a *App) records(ctx context.Context, p *Project, projectID, instanceID str
 	instancePorts := portNames(cfg)
 	if kind, ok := databaseServer(cfg); ok {
 		projectPorts = append(projectPorts, serverPortName(kind, cfg.Services[kind].Version))
-		for _, role := range []string{RoleDev, RoleTest, RoleRead} {
+		for _, role := range []string{RoleAdmin, RoleDev, RoleTest, RoleRead} {
 			addSecret(project.Secrets, role)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JensvandeWiel/rig/internal/config"
 	"github.com/JensvandeWiel/rig/internal/core"
 )
 
@@ -263,5 +264,26 @@ func TestProcessNamesMustNameALog(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+// strictDriver refuses every setting.
+type strictDriver struct{ core.ServiceDriver }
+
+func (strictDriver) Kind() core.ServiceKind { return core.ServicePostgres }
+
+func (strictDriver) CheckSettings(map[string]any) error { return core.ConfigErrorf("refused") }
+
+func TestADriverChecksTheSettings(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	w.replace(t, "rig.toml", w.read(t, "rig.toml")+"[services.postgres]\nversion = \"18\"\n")
+	app := core.New(core.Deps{
+		Repository: w.repository, Registry: w.registry, Codec: config.Codec{}, Provider: w.provider,
+		Frameworks: []core.Framework{fakeFramework{}}, Runtimes: []core.Runtime{fakeRuntime{}},
+		Services: []core.ServiceDriver{strictDriver{}},
+	})
+	if _, err := app.Load(t.Context(), w.root); core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("got %v", err)
 	}
 }
