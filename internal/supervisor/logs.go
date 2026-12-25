@@ -126,11 +126,20 @@ func (l *Logs) newest(instance string) ([]core.LogEntry, error) {
 func (l *Logs) path(key core.ProcessKey) (string, error) {
 	// Both parts become file names.
 	for _, part := range []string{key.Instance, key.Name} {
-		if part == "" || part != filepath.Base(part) || strings.HasPrefix(part, ".") {
-			return "", fmt.Errorf("%q cannot name a log", part)
+		if err := checkName(part); err != nil {
+			return "", err
 		}
 	}
 	return filepath.Join(l.opts.Dir, key.Instance, key.Name+_suffix), nil
+}
+
+// checkName reports whether part is one name of a path, and means itself in a
+// pattern.
+func checkName(part string) error {
+	if part == "" || part != filepath.Base(part) || strings.HasPrefix(part, ".") || strings.ContainsAny(part, `/*?[\`) {
+		return fmt.Errorf("%q cannot name a log", part)
+	}
+	return nil
 }
 
 func (l *Logs) write(path string, line []byte) error {
@@ -182,6 +191,9 @@ type snapshot struct {
 }
 
 func (l *Logs) snapshots(instance string, processes []string) ([]snapshot, error) {
+	if err := checkName(instance); err != nil {
+		return nil, err
+	}
 	found, err := filepath.Glob(filepath.Join(l.opts.Dir, instance, "*"+_suffix+"*"))
 	if err != nil {
 		return nil, fmt.Errorf("list the logs: %w", err)

@@ -48,15 +48,21 @@
         return is_array($data) ? $data : null;
     };
 
-    // The application is where the script is, or else where it was started. A
-    // package in vendor is not an application of its own.
+    // The application is where the script is, or else where it was started. It
+    // is the top of a checkout: a rig.toml further down is just a file. A
+    // package in vendor is not an application of its own, though a checkout may
+    // itself be in a directory of that name.
     $find = static function (string $dir): ?string {
+        $inVendor = null;
         while (true) {
-            if (is_file("$dir/rig.toml") && strpos("$dir/", '/vendor/') === false) {
-                return $dir;
+            if (is_file("$dir/rig.toml") && file_exists("$dir/.git")) {
+                if (strpos("$dir/", '/vendor/') === false) {
+                    return $dir;
+                }
+                $inVendor = $dir;
             }
             if (dirname($dir) === $dir) {
-                return null;
+                return $inVendor;
             }
             $dir = dirname($dir);
         }
@@ -73,8 +79,17 @@
         $root = $find(realpath($cwd) ?: $cwd);
     }
 
-    // What a shell inherited from another checkout is not for this program.
+    // What a shell inherited from another checkout is not for this program. A
+    // checkout stays the one of its shell while it has no rig.toml, as on a
+    // branch without one.
     $from = getenv('RIG_ROOT');
+    if ($root === null && $from !== false) {
+        foreach ([$real, $cwd === false ? false : realpath($cwd)] as $path) {
+            if ($path !== false && strncmp("$path/", "$from/", strlen($from) + 1) === 0) {
+                $root = $from;
+            }
+        }
+    }
     if ($from !== false && $from !== $root) {
         $strip(array_filter(explode(',', (string) getenv('RIG_MANAGED'))));
     }

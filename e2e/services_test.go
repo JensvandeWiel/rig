@@ -210,6 +210,8 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 		}
 	}
 
+	closedToDevelopment(t, instance, test, test+"_test_1")
+
 	// A database the test role made before rig did is taken back.
 	later := instance
 	later.Name = "later"
@@ -231,6 +233,25 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 		t.Errorf("after a restart: %q %v", got, err)
 	}
 	s.stop(t, instance, core.ServicePostgres)
+}
+
+// closedToDevelopment checks the test database and one that parallel tests make.
+func closedToDevelopment(t *testing.T, instance core.Instance, test, parallel string) {
+	t.Helper()
+	_, err := query(t, instance, core.RoleTest, test, "CREATE DATABASE "+parallel, "SELECT 1::text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range []string{test, parallel} {
+		for _, role := range []string{core.RoleDev, core.RoleRead} {
+			if _, err = query(t, instance, role, database, "SELECT 1::text"); err == nil {
+				t.Errorf("%s can connect to %s", role, database)
+			}
+		}
+		if _, err = query(t, instance, core.RoleTest, database, "SELECT 1::text"); err != nil {
+			t.Errorf("test cannot connect to %s: %v", database, err)
+		}
+	}
 }
 
 // noPasswordInLogs looks through what the server wrote, with statement logging on.

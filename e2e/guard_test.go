@@ -48,6 +48,7 @@ func newApp(t *testing.T, toolchain core.Environment, mode core.EnvMode, provisi
 	}
 	a := &app{root: filepath.Join(root, "shop"), guard: filepath.Join(root, "guard")}
 	a.write(t, "rig.toml", "")
+	a.write(t, ".git/HEAD", "")
 	for _, script := range []string{"artisan", "public/index.php", "vendor/bin/phpunit", "vendor/bin/pest"} {
 		a.write(t, script, _printEnv)
 	}
@@ -124,6 +125,26 @@ func expect(t *testing.T, seen map[string]any, err error, want map[string]string
 	}
 }
 
+func checkTopCounts(t *testing.T, a *app, testRun map[string]string) {
+	t.Helper()
+	a.write(t, "public/rig.toml", "")
+	a.write(t, "vendor/pkg/rig.toml", "")
+	a.write(t, "vendor/pkg/.git/HEAD", "")
+	a.write(t, "vendor/pkg/bin/phpunit", _printEnv)
+	for script, password := range map[string]string{
+		"public/index.php": "dev-secret", "vendor/pkg/bin/phpunit": "test-secret",
+	} {
+		seen, err := a.php(t, a.root, staleShell(), script)
+		expect(t, seen, err, map[string]string{"DB_PASSWORD": password})
+	}
+	// A branch without rig.toml: the checkout of the shell is still the one.
+	if err := os.Remove(filepath.Join(a.root, "rig.toml")); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := a.php(t, a.root, nil, "vendor/bin/phpunit")
+	expect(t, seen, err, testRun)
+}
+
 // The environment of another checkout, as a shell that moved would have it.
 func staleShell() []string {
 	return []string{
@@ -186,6 +207,12 @@ func TestGuard(t *testing.T) {
 		expect(t, seen, err, testRun)
 	})
 
+	// Where a checkout is, or what else is in it, changes nothing.
+	t.Run("the top of the checkout counts", func(t *testing.T) {
+		t.Parallel()
+		checkTopCounts(t, newApp(t, toolchain, core.EnvProcess, true), testRun)
+	})
+
 	t.Run("off mode leaves the environment alone", func(t *testing.T) {
 		t.Parallel()
 		a := newApp(t, toolchain, core.EnvOff, true)
@@ -211,6 +238,7 @@ func TestGuard(t *testing.T) {
 		// A checkout rig never looked at, with a shell from one that it did.
 		other := newApp(t, toolchain, core.EnvProcess, true)
 		other.write(t, "../copy/rig.toml", "")
+		other.write(t, "../copy/.git/HEAD", "")
 		other.write(t, "../copy/artisan", _printEnv)
 		refused(other, "run `rig up`", "../copy/artisan", "test")
 
@@ -219,6 +247,8 @@ func TestGuard(t *testing.T) {
 		for name, content := range map[string]string{
 			"forced":  `<phpunit><php><env name="DB_DATABASE" value="shop" force="true"/></php></phpunit>`,
 			"server":  `<phpunit><php><server name="REDIS_DB" value="0"/></php></phpunit>`,
+			"cache":   `<phpunit><php><server name="APP_CONFIG_CACHE" value="x"/></php></phpunit>`,
+			"mail":    `<phpunit><php><env name="MAIL_MAILER" value="smtp" force="true"/></php></phpunit>`,
 			"invalid": `<phpunit>`,
 		} {
 			a.write(t, name+".xml", content)

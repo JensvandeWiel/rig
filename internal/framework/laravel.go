@@ -89,7 +89,8 @@ func (l Laravel) Tests(cfg core.Config, instance core.Instance) core.TestPlan {
 		Commands:    map[string][]string{"artisan": {"test"}},
 		Refused:     map[string][]string{"artisan": {"dusk"}},
 		ConfigFiles: []string{"phpunit.xml", "phpunit.dist.xml", "phpunit.xml.dist"},
-		Unforced:    []string{"DB_*", "REDIS_*"},
+		// One that applies after the guard would undo it.
+		Unforced: []string{"DB_*", "REDIS_*", "MAIL_MAILER", "APP_CONFIG_CACHE"},
 	}
 	set := func(name, value string) {
 		plan.Env = append(plan.Env, core.EnvVar{Name: name, Value: value, Source: l.Name()})
@@ -102,6 +103,12 @@ func (l Laravel) Tests(cfg core.Config, instance core.Instance) core.TestPlan {
 	case cfg.Test == core.TestSQLiteMemory || !postgres && !mysql && cfg.Test == "":
 		set("DB_CONNECTION", "sqlite")
 		set("DB_DATABASE", ":memory:")
+		// The development credentials have no business in a test run.
+		if postgres || mysql {
+			for _, name := range []string{"DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD"} {
+				set(name, "")
+			}
+		}
 	case postgres || mysql:
 		set("DB_DATABASE", instance.TestDatabase())
 		set("DB_USERNAME", core.RoleTest)

@@ -76,6 +76,17 @@ func TestReadingTheNewestLines(t *testing.T) {
 	}
 }
 
+// An instance is a name, not a pattern that reads the logs of others.
+func TestReadingTakesNoPattern(t *testing.T) {
+	t.Parallel()
+	logs := supervisor.NewLogs(supervisor.LogsOptions{Dir: t.TempDir()})
+	for _, instance := range []string{"*", "?", "[a-z]*", "..", ".", "/", ""} {
+		if _, err := logs.Read(instance, nil, 0, 0); err == nil {
+			t.Errorf("%q was read", instance)
+		}
+	}
+}
+
 func TestALogNameCannotLeaveItsDirectory(t *testing.T) {
 	t.Parallel()
 	logs := supervisor.NewLogs(supervisor.LogsOptions{Dir: t.TempDir()})

@@ -180,7 +180,9 @@ func validateServices(cfg Config) error {
 
 // forbiddenEnv reports whether env.vars may never set name, whatever the runtime.
 func forbiddenEnv(name string) bool {
-	return name == "PATH" || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_")
+	// RIG_ names are how rig talks to its own guard.
+	return name == "PATH" ||
+		slices.ContainsFunc([]string{"LD_", "DYLD_", "RIG_"}, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 func validateEnv(cfg Config) error {
