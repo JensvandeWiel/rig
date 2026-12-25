@@ -31,6 +31,8 @@
         };
     in
     {
+      lib.mkToolchain = import ./internal/provider/nix/mktoolchain.nix;
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
