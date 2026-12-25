@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -21,8 +20,8 @@ func (a *App) Direnv(ctx context.Context, dir string) (bool, error) {
 	if err = a.requireApproval(ctx, project); err != nil {
 		return false, err
 	}
-	path := filepath.Join(project.Checkout.Root, _envrcFile)
-	data, err := readOptional(path)
+	root := project.Checkout.Root
+	data, err := readProject(root, _envrcFile)
 	if err != nil {
 		return false, err
 	}
@@ -33,11 +32,11 @@ func (a *App) Direnv(ctx context.Context, dir string) (bool, error) {
 	if usesFlake {
 		export += " --no-toolchain"
 	}
-	written, err := appendLines(path, "watch_file "+ConfigFile+" "+LockFile, `eval "$(`+export+`)"`)
+	written, err := appendLines(root, _envrcFile, "watch_file "+ConfigFile+" "+LockFile, `eval "$(`+export+`)"`)
 	if err != nil {
 		return false, err
 	}
-	data, err = readOptional(path)
+	data, err = readProject(root, _envrcFile)
 	if err != nil {
 		return false, err
 	}

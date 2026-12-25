@@ -67,6 +67,22 @@ func (r *Registry) Latest(ctx context.Context, projectID string) (core.Approval,
 	return approval, found, err
 }
 
+// Approvals returns every approval of a project.
+func (r *Registry) Approvals(ctx context.Context, projectID string) ([]core.Approval, error) {
+	var out []core.Approval
+	err := r.read(ctx, func(db *sql.DB) error {
+		return each(ctx, db, func(rows *sql.Rows) error {
+			approval := core.Approval{ProjectID: projectID}
+			var at int64
+			scanErr := rows.Scan(&approval.Hash, &approval.Config, &approval.Lock, &at)
+			approval.At = time.Unix(0, at).UTC()
+			out = append(out, approval)
+			return scanErr
+		}, "SELECT hash, config, lock, approved_at FROM approvals WHERE project_id = ?", projectID)
+	})
+	return out, err
+}
+
 // Approve stores an approval. Approving again makes it the latest.
 func (r *Registry) Approve(ctx context.Context, approval core.Approval) error {
 	return r.write(ctx, func(db *sql.DB) error {

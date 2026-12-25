@@ -298,6 +298,10 @@ build-affecting settings (`toolchain`, runtime and service extensions, service v
 `aarch64-linux`, `aarch64-darwin`) the resolved version and store path of each package. Only `rig lock` and
 `rig update` write it (`init` runs the first `lock`). Any other command fails if it is stale.
 
+Evaluating a locked input can run code, so `lock` evaluates the inputs of an existing `rig.lock` only when a lock
+with those inputs was approved on this machine. Otherwise it leaves a lock that matches `rig.toml` as it is, and
+refuses a stale one; `update` pins the latest. Import-from-derivation is off for every evaluation.
+
 ### PHP and service configuration
 
 `rig` generates `php.ini`, `postgresql.conf`, `my.cnf` and `valkey.conf` in its state directory. Users never edit

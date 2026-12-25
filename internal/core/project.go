@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // The files of a project that rig reads and writes.
@@ -62,7 +63,7 @@ func (a *App) Load(ctx context.Context, dir string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the checkout: %w", err)
 	}
-	data, err := readOptional(filepath.Join(checkout.Root, ConfigFile))
+	data, err := readProject(checkout.Root, ConfigFile)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ func (a *App) Load(ctx context.Context, dir string) (*Project, error) {
 	if err = a.resolve(project); err != nil {
 		return nil, err
 	}
-	project.lockData, err = readOptional(filepath.Join(checkout.Root, LockFile))
+	project.lockData, err = readProject(checkout.Root, LockFile)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +137,55 @@ func (a *App) adapters(name string) (Framework, []Runtime, error) {
 	return framework, runtimes, nil
 }
 
-// readOptional returns nil, without an error, for a file that does not exist.
-func readOptional(path string) ([]byte, error) {
+// projectPath returns the file that name in the checkout stands for. The
+// repository decides where its links lead, so a link may not lead out of the
+// checkout or into its git directory.
+func projectPath(root, name string) (string, error) {
+	path := filepath.Join(root, name)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look at %s: %w", path, err)
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return path, nil
+	}
+	refused := &Error{
+		Code:    CodeConfig,
+		Message: name + " is a link to a place outside the project's files",
+		Next:    "replace it with a file",
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", refused
+	}
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", path, err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", root, err)
+	}
+	inside, err := filepath.Rel(resolvedRoot, resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", path, err)
+	}
+	first, _, _ := strings.Cut(inside, string(filepath.Separator))
+	if !filepath.IsLocal(inside) || strings.EqualFold(first, ".git") {
+		return "", refused
+	}
+	return resolved, nil
+}
+
+// readProject reads a file of the checkout. It returns nil, without an error,
+// for a file that does not exist.
+func readProject(root, name string) ([]byte, error) {
+	path, err := projectPath(root, name)
+	if err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -150,11 +198,19 @@ func readOptional(path string) ([]byte, error) {
 
 // writeFile replaces a project file in one step, so that an interrupted command
 // leaves the old or the new content. An existing file keeps its mode, and a
-// link to a file stays a link.
-func writeFile(path string, data []byte) error {
-	path, mode, err := target(path)
+// link to a file of the project stays a link.
+func writeFile(root, name string, data []byte) error {
+	path, err := projectPath(root, name)
 	if err != nil {
 		return err
+	}
+	mode := fs.FileMode(_projectPerm)
+	info, err := os.Stat(path)
+	switch {
+	case err == nil:
+		mode = info.Mode().Perm()
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read the mode of %s: %w", path, err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
@@ -171,20 +227,4 @@ func writeFile(path string, data []byte) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
-}
-
-// target returns the file to write for path, and the mode it should have.
-func target(path string) (string, fs.FileMode, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return path, _projectPerm, nil
-	}
-	if err != nil {
-		return "", 0, fmt.Errorf("resolve %s: %w", path, err)
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", 0, fmt.Errorf("read the mode of %s: %w", path, err)
-	}
-	return resolved, info.Mode().Perm(), nil
 }

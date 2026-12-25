@@ -138,6 +138,8 @@ type Registry interface {
 	// Latest returns the newest approval of a project; false when there is none.
 	Latest(ctx context.Context, projectID string) (Approval, bool, error)
 	Approve(ctx context.Context, approval Approval) error
+	// Approvals returns every approval of a project.
+	Approvals(ctx context.Context, projectID string) ([]Approval, error)
 	// RecordEnvrc remembers an .envrc that rig wrote.
 	RecordEnvrc(ctx context.Context, projectID, hash string) error
 	// Record returns a project or instance; false when it is not known.

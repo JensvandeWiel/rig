@@ -3,7 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"maps"
+	"slices"
 )
 
 // LockResult says what [App.Lock] did.
@@ -14,6 +15,9 @@ type LockResult struct {
 
 // Lock writes rig.lock. It keeps the pinned inputs, so that only changed
 // settings change the result; update pins the latest ones.
+//
+// Evaluating an input can run code, so inputs that rig.lock brings along are
+// only used when a human approved them before.
 func (a *App) Lock(ctx context.Context, dir string, update bool) (LockResult, error) {
 	project, err := a.Load(ctx, dir)
 	if err != nil {
@@ -31,6 +35,13 @@ func (a *App) lock(ctx context.Context, project *Project, update bool) (LockResu
 			return LockResult{}, fmt.Errorf("read %s: %w", LockFile, err)
 		}
 		previous = old.Providers[name].Inputs
+		approved, err := a.inputsApproved(ctx, project, previous)
+		if err != nil {
+			return LockResult{}, err
+		}
+		if !approved {
+			return a.keepUnapproved(project, old)
+		}
 	}
 	settings, err := SettingsHash(project.Tools)
 	if err != nil {
@@ -52,12 +63,49 @@ func (a *App) lock(ctx context.Context, project *Project, update bool) (LockResu
 	}
 	changed := string(data) != string(project.lockData)
 	if changed {
-		if err = writeFile(filepath.Join(project.Checkout.Root, LockFile), data); err != nil {
+		if err = writeFile(project.Checkout.Root, LockFile, data); err != nil {
 			return LockResult{}, err
 		}
 		project.lockData = data
 	}
 	return LockResult{Changed: changed, Lock: lock}, nil
+}
+
+// keepUnapproved is [App.Lock] on a lock whose inputs may not be evaluated. One
+// that matches the configuration goes to a human as it is.
+func (a *App) keepUnapproved(project *Project, old Lock) (LockResult, error) {
+	if _, err := a.currentLock(project); err != nil {
+		return LockResult{}, &Error{
+			Code:    CodeApprovalNeeded,
+			Message: LockFile + " is out of date and pins sources nobody approved on this machine",
+			Next:    "run `rig update` to pin the latest ones",
+		}
+	}
+	return LockResult{Lock: old}, nil
+}
+
+// inputsApproved reports whether a lock with exactly these inputs was approved
+// for the project.
+func (a *App) inputsApproved(ctx context.Context, project *Project, inputs map[string]Input) (bool, error) {
+	if len(inputs) == 0 {
+		return true, nil
+	}
+	id, err := a.deps.Repository.ProjectID(ctx, project.Checkout)
+	if err != nil {
+		return false, fmt.Errorf("read the project ID: %w", err)
+	}
+	if id == "" {
+		return false, nil
+	}
+	approvals, err := a.deps.Registry.Approvals(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("read the approvals: %w", err)
+	}
+	return slices.ContainsFunc(approvals, func(approval Approval) bool {
+		lock, decodeErr := a.deps.Codec.DecodeLock(approval.Lock)
+		// An approval that cannot be read approves nothing.
+		return decodeErr == nil && maps.Equal(lock.Providers[a.deps.Provider.Name()].Inputs, inputs)
+	}), nil
 }
 
 // currentLock returns the lock of the project, and fails when it is missing or

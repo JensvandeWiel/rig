@@ -68,7 +68,7 @@ func (p *Provider) Lock(
 	if err != nil {
 		return core.ProviderLock{}, err
 	}
-	out, err := p.nix(ctx, "eval", "--json", "--no-update-lock-file", "path:"+dir+"#rigPackages")
+	out, err := p.nix(ctx, "eval", p.evaluate("--json", "path:"+dir+"#rigPackages")...)
 	if err != nil {
 		return core.ProviderLock{}, err
 	}
@@ -121,8 +121,7 @@ func (p *Provider) Environment(ctx context.Context, lock core.ProviderLock) (cor
 		return core.Environment{}, fmt.Errorf("create the cache directory: %w", err)
 	}
 	// The profile is a GC root, so nix-collect-garbage keeps the toolchain.
-	out, err := p.nix(ctx, "print-dev-env", "--json", "--no-update-lock-file",
-		"--profile", base+".profile", "path:"+dir)
+	out, err := p.nix(ctx, "print-dev-env", p.evaluate("--json", "--profile", base+".profile", "path:"+dir)...)
 	if err != nil {
 		return core.Environment{}, err
 	}
@@ -138,6 +137,12 @@ func (p *Provider) Environment(ctx context.Context, lock core.ProviderLock) (cor
 		return core.Environment{}, fmt.Errorf("cache the environment: %w", err)
 	}
 	return env, nil
+}
+
+// evaluate adds what every evaluation of a flake needs. Import-from-derivation
+// would let an input run a build while it is only being read.
+func (*Provider) evaluate(args ...string) []string {
+	return append([]string{"--no-update-lock-file", "--option", "allow-import-from-derivation", "false"}, args...)
 }
 
 func (p *Provider) latest(ctx context.Context) (core.Input, error) {

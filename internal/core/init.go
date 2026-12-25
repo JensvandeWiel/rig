@@ -22,7 +22,7 @@ func (a *App) Init(ctx context.Context, dir string) (InitResult, error) {
 		return InitResult{}, fmt.Errorf("find the checkout: %w", err)
 	}
 	var result InitResult
-	existing, err := readOptional(filepath.Join(checkout.Root, ConfigFile))
+	existing, err := readProject(checkout.Root, ConfigFile)
 	if err != nil {
 		return InitResult{}, err
 	}
@@ -32,7 +32,7 @@ func (a *App) Init(ctx context.Context, dir string) (InitResult, error) {
 		}
 		result.Written = append(result.Written, ConfigFile)
 	}
-	added, err := appendLines(filepath.Join(checkout.Root, _ignoreFile), LocalFile)
+	added, err := appendLines(checkout.Root, _ignoreFile, LocalFile)
 	if err != nil {
 		return InitResult{}, err
 	}
@@ -90,7 +90,7 @@ func (a *App) writeConfig(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", ConfigFile, err)
 	}
-	return writeFile(filepath.Join(root, ConfigFile), data)
+	return writeFile(root, ConfigFile, data)
 }
 
 func (a *App) detect(ctx context.Context, root string) (Framework, error) {
@@ -132,8 +132,8 @@ func projectName(root string) string {
 
 // appendLines adds the lines that a file does not have yet, creating it if
 // needed. It reports whether it wrote anything.
-func appendLines(path string, lines ...string) (bool, error) {
-	data, err := readOptional(path)
+func appendLines(root, name string, lines ...string) (bool, error) {
+	data, err := readProject(root, name)
 	if err != nil {
 		return false, err
 	}
@@ -146,5 +146,5 @@ func appendLines(path string, lines ...string) (bool, error) {
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	return true, writeFile(path, []byte(text+strings.Join(missing, "\n")+"\n"))
+	return true, writeFile(root, name, []byte(text+strings.Join(missing, "\n")+"\n"))
 }

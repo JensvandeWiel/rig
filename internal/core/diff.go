@@ -1,8 +1,11 @@
 package core
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // _context is how many unchanged lines a diff shows around a change.
@@ -42,7 +45,27 @@ func Diff(name, before, after string) string {
 			skipped = false
 		}
 		b.WriteByte(line.mark)
-		b.WriteString(line.text + "\n")
+		b.WriteString(visible(line.text) + "\n")
+	}
+	return b.String()
+}
+
+// visible writes out every character a terminal would not show as itself, such
+// as a carriage return or a change of writing direction. A file must not be
+// able to hide any of its content from the human who reads it.
+func visible(line string) string {
+	var b strings.Builder
+	for len(line) > 0 {
+		r, size := utf8.DecodeRuneInString(line)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, line[0])
+		case r == '\t' || unicode.IsPrint(r):
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, `\u{%04x}`, r)
+		}
+		line = line[size:]
 	}
 	return b.String()
 }

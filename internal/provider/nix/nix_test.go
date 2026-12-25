@@ -15,6 +15,7 @@ import (
 
 type fakeNix struct {
 	calls []string
+	args  [][]string
 	eval  string
 	bin   string
 }
@@ -22,6 +23,7 @@ type fakeNix struct {
 func (f *fakeNix) Output(_ context.Context, _, _ string, args ...string) ([]byte, error) {
 	command := strings.Join(args[:min(1, len(args))], "")
 	f.calls = append(f.calls, command)
+	f.args = append(f.args, args)
 	switch command {
 	case "flake":
 		return []byte(`{"locked":{"type":"github","owner":"NixOS","repo":"nixpkgs",` +
@@ -74,6 +76,13 @@ func TestLockAndCachedEnvironment(t *testing.T) {
 	// The second environment comes from the cache.
 	if want := []string{"flake", "eval", "print-dev-env"}; !slices.Equal(fake.calls, want) {
 		t.Errorf("calls %v, want %v", fake.calls, want)
+	}
+
+	// No evaluation may build what it reads.
+	for _, args := range fake.args[1:] {
+		if !strings.Contains(strings.Join(args, " "), "--option allow-import-from-derivation false") {
+			t.Errorf("import-from-derivation is on: %v", args)
+		}
 	}
 
 	// Pinned inputs are kept.

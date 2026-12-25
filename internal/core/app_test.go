@@ -103,6 +103,7 @@ func TestEveryChangeNeedsApprovalAgain(t *testing.T) {
 func TestLockKeepsPinsUntilUpdate(t *testing.T) {
 	t.Parallel()
 	w := initialised(t)
+	w.approve(t)
 	w.provider.latest = "two"
 
 	kept, err := w.app.Lock(t.Context(), w.root, false)
@@ -197,5 +198,138 @@ func TestRewritingKeepsTheFileMode(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", info.Mode())
+	}
+}
+
+// Evaluating an input can run code, so what a repository pins is not evaluated
+// before a human approved it.
+func TestAnUnapprovedPinIsNotEvaluated(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	w.replace(t, "rig.lock", strings.Replace(w.read(t, "rig.lock"), `"one"`, `"evil"`, 1))
+	w.provider.evaluated = nil
+
+	kept, err := w.app.Lock(t.Context(), w.root, false)
+	if err != nil || kept.Changed {
+		t.Errorf("a current lock: changed=%t, %v", kept.Changed, err)
+	}
+	w.replace(t, "rig.toml", strings.Replace(w.read(t, "rig.toml"), `sbcl = "2"`, `sbcl = "3"`, 1))
+	if _, err = w.app.Lock(t.Context(), w.root, false); core.CodeOf(err) != core.CodeApprovalNeeded {
+		t.Errorf("a stale lock: got %v", err)
+	}
+	if _, err = w.app.Init(t.Context(), w.root); core.CodeOf(err) != core.CodeApprovalNeeded {
+		t.Errorf("init: got %v", err)
+	}
+	if len(w.provider.evaluated) != 0 {
+		t.Fatalf("evaluated %v", w.provider.evaluated)
+	}
+	// update takes nothing from the file.
+	if _, err = w.app.Lock(t.Context(), w.root, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.provider.evaluated) != 1 || w.provider.evaluated[0] != nil {
+		t.Errorf("evaluated %v", w.provider.evaluated)
+	}
+}
+
+func TestTheDiffHidesNothing(t *testing.T) {
+	t.Parallel()
+	got := core.Diff("rig.lock", "", "a\rb \u202e c\u009b\x00\xff\té\n")
+	const want = "--- rig.lock\n+a\\u{000d}b \\u{202e} c\\u{009b}\\u{0000}\\xff\té\n"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A repository chooses where its links lead, so rig follows none out of it.
+func TestWritesDoNotLeaveTheProject(t *testing.T) {
+	t.Parallel()
+	commands := map[string]func(*testing.T, *world) error{
+		"rig.lock": func(t *testing.T, w *world) error {
+			t.Helper()
+			_, err := w.app.Lock(t.Context(), w.root, true)
+			return err
+		},
+		".gitignore": func(t *testing.T, w *world) error {
+			t.Helper()
+			_, err := w.app.Init(t.Context(), w.root)
+			return err
+		},
+		".envrc": func(t *testing.T, w *world) error {
+			t.Helper()
+			_, err := w.app.Direnv(t.Context(), w.root)
+			return err
+		},
+	}
+	for name, command := range commands {
+		for _, place := range []string{"outside", "git directory", "nowhere"} {
+			t.Run(name+" "+place, func(t *testing.T) {
+				t.Parallel()
+				checkLinkOut(t, name, place, command)
+			})
+		}
+	}
+}
+
+// checkLinkOut makes the project file name a link to place and runs command.
+func checkLinkOut(t *testing.T, name, place string, command func(*testing.T, *world) error) {
+	t.Helper()
+	const content = "keep me\n"
+	w := initialised(t)
+	w.approve(t)
+	target := filepath.Join(t.TempDir(), "victim")
+	if place == "git directory" {
+		target = filepath.Join(w.root, ".git", "config")
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if place != "nowhere" {
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(t, target, filepath.Join(w.root, name))
+
+	if err := command(t, w); core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("got %v", err)
+	}
+	data, err := os.ReadFile(target)
+	if place == "nowhere" {
+		if !os.IsNotExist(err) {
+			t.Errorf("the target was made: %q %v", data, err)
+		}
+		return
+	}
+	if err != nil || string(data) != content {
+		t.Errorf("the target holds %q, %v", data, err)
+	}
+}
+
+func TestALinkInsideTheProjectStays(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.replace(t, "ignored", "/vendor\n")
+	link(t, "ignored", filepath.Join(w.root, ".gitignore"))
+	if _, err := w.app.Init(t.Context(), w.root); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read(t, "ignored"); got != "/vendor\nrig.local.toml\n" {
+		t.Errorf("the target holds %q", got)
+	}
+	info, err := os.Lstat(filepath.Join(w.root, ".gitignore"))
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("no longer a link: %v %v", info, err)
+	}
+}
+
+// link replaces path with a link to target.
+func link(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
 	}
 }

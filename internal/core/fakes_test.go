@@ -15,6 +15,8 @@ import (
 type fakeProvider struct {
 	latest  string
 	entered int
+	// evaluated are the inputs Lock was given, each time.
+	evaluated []map[string]core.Input
 }
 
 func (*fakeProvider) Name() string { return "fake" }
@@ -24,6 +26,7 @@ func (p *fakeProvider) Lock(
 	tools []core.Tool,
 	previous map[string]core.Input,
 ) (core.ProviderLock, error) {
+	p.evaluated = append(p.evaluated, previous)
 	inputs := previous
 	if inputs == nil {
 		inputs = map[string]core.Input{"source": {Rev: p.latest}}
@@ -89,6 +92,10 @@ func (r *fakeRegistry) Latest(context.Context, string) (core.Approval, bool, err
 func (r *fakeRegistry) Approve(_ context.Context, a core.Approval) error {
 	r.approvals = append(r.approvals, a)
 	return nil
+}
+
+func (r *fakeRegistry) Approvals(_ context.Context, id string) ([]core.Approval, error) {
+	return slices.DeleteFunc(slices.Clone(r.approvals), func(a core.Approval) bool { return a.ProjectID != id }), nil
 }
 
 func (r *fakeRegistry) RecordEnvrc(_ context.Context, _, hash string) error {

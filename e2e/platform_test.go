@@ -54,20 +54,21 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 		Version:    "0.1.0-dev",
 	})
 
-	// Locking again on this platform must not change the committed lock.
-	locked, err := app.Lock(t.Context(), root, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if locked.Changed {
-		t.Error("rig.lock changed")
-	}
 	review, err := app.Review(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = app.Approve(t.Context(), review); err != nil {
 		t.Fatal(err)
+	}
+	// Locking again on this platform must not change the committed lock. It
+	// comes after the approval, which lets rig evaluate the locked inputs.
+	locked, err := app.Lock(t.Context(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked.Changed {
+		t.Error("rig.lock changed")
 	}
 	env, err := app.Environment(t.Context(), root)
 	if err != nil {
