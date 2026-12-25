@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,7 +38,22 @@ func (r *fakeRunner) Exec(_ context.Context, args, env []string) error {
 	return nil
 }
 
+// fakeDaemon stands for the daemon, with what a test says runs.
+type fakeDaemon struct {
+	processes []core.ProcessStatus
+	lines     []core.LogEntry
+}
+
+func (d *fakeDaemon) Processes(context.Context, string) ([]core.ProcessStatus, error) {
+	return d.processes, nil
+}
+
+func (d *fakeDaemon) Logs(_ context.Context, _ string, _ []string, after uint64) ([]core.LogEntry, error) {
+	return slices.DeleteFunc(slices.Clone(d.lines), func(e core.LogEntry) bool { return e.Seq <= after }), nil
+}
+
 type session struct {
+	daemon  *fakeDaemon
 	options cmd.Options
 	runner  *fakeRunner
 	stdout  bytes.Buffer
@@ -63,7 +79,7 @@ func newSession(t *testing.T) *session {
 	if _, err := (execx.Runner{}).Output(t.Context(), root, "git", "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
-	s := &session{runner: &fakeRunner{}}
+	s := &session{runner: &fakeRunner{}, daemon: &fakeDaemon{}}
 	s.options = cmd.Options{
 		App: core.New(core.Deps{
 			Repository: git.New(execx.Runner{}),
@@ -75,6 +91,7 @@ func newSession(t *testing.T) *session {
 			Version:    cmd.Version,
 		}),
 		Runner:      s.runner,
+		Daemon:      s.daemon,
 		Dir:         root,
 		Environ:     []string{"PATH=/usr/bin"},
 		Interactive: func() bool { return true },
@@ -155,4 +172,39 @@ func TestUsageAndJSONErrors(t *testing.T) {
 	if !strings.Contains(s.stdout.String(), `"code":"not_a_project"`) {
 		t.Errorf("output %q", &s.stdout)
 	}
+}
+
+func TestStatusAndLogs(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.expect(t, 0, "", "init")
+	s.expect(t, 0, "", "status")
+	if s.stdout.String() != "Nothing is set up here.\n" {
+		t.Errorf("status %q", &s.stdout)
+	}
+	s.expect(t, 2, "", "logs")
+	s.expect(t, 0, "y\n", "approve")
+	if _, err := s.options.App.Provision(t.Context(), s.options.Dir); err != nil {
+		t.Fatal(err)
+	}
+	web := core.ProcessKey{Instance: "i", Name: "web"}
+	s.daemon.processes = []core.ProcessStatus{{Key: web, State: core.ProcessRunning}}
+	s.daemon.lines = []core.LogEntry{{Seq: 1, Process: "web", Text: "one"}, {Seq: 2, Process: "web", Text: "two"}}
+
+	s.expect(t, 0, "", "status")
+	for _, want := range []string{"shop", "PORT_WEB", "web", "running"} {
+		if !strings.Contains(s.stdout.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, &s.stdout)
+		}
+	}
+	s.expect(t, 0, "", "status", "--all", "--json")
+	if !strings.Contains(s.stdout.String(), `"state":"running"`) || strings.Contains(s.stdout.String(), "rig_dev") {
+		t.Errorf("status %q", &s.stdout)
+	}
+	s.expect(t, 0, "", "logs", "-n", "1")
+	if got := s.stdout.String(); !strings.HasSuffix(got, "web | two\n") || strings.Contains(got, "one") {
+		t.Errorf("logs %q", got)
+	}
+	s.expect(t, 2, "", "logs", "--json", "--follow")
+	s.expect(t, 2, "", "logs", "-n", "-1")
 }

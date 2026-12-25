@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JensvandeWiel/rig/internal/execx"
 )
@@ -58,5 +59,28 @@ func TestExecReportsAMissingCommand(t *testing.T) {
 	t.Parallel()
 	if err := (execx.Runner{}).Exec(t.Context(), []string{"rig-no-such-tool"}, nil); err == nil {
 		t.Error("no error")
+	}
+}
+
+// What is detached leads a session of its own, sees only the environment it was
+// given and writes to the log.
+func TestDetach(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "log")
+	err := execx.Runner{}.Detach(t.Context(), log, []string{"ONLY=this"},
+		"/bin/sh", "-c", `echo "$ONLY ${HOME:-none}"; echo done`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		data, readErr := os.ReadFile(log)
+		if readErr == nil && string(data) == "this none\ndone\n" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q, %v", data, readErr)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

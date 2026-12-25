@@ -43,6 +43,31 @@ func (r *Registry) Record(ctx context.Context, id string) (core.Record, bool, er
 	return record, found, err
 }
 
+// Instances returns the records of every instance, with their ports and no
+// secrets, in the order of their checkouts.
+func (r *Registry) Instances(ctx context.Context) ([]core.Record, error) {
+	var out []core.Record
+	err := r.read(ctx, func(db *sql.DB) error {
+		return each(ctx, db, func(rows *sql.Rows) error {
+			var record core.Record
+			scanErr := rows.Scan(&record.ID, &record.Project, &record.Root)
+			out = append(out, record)
+			return scanErr
+		}, "SELECT id, project, root FROM records WHERE project <> '' ORDER BY root")
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		record, _, readErr := r.Record(ctx, out[i].ID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		out[i].Ports = record.Ports
+	}
+	return out, nil
+}
+
 // ProjectNames lists the names of all projects.
 func (r *Registry) ProjectNames(ctx context.Context) ([]string, error) {
 	var names []string

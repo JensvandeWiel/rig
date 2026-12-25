@@ -123,6 +123,16 @@ func (r *fakeRegistry) Record(_ context.Context, id string) (core.Record, bool, 
 	return record, ok, nil
 }
 
+func (r *fakeRegistry) Instances(context.Context) ([]core.Record, error) {
+	var out []core.Record
+	for _, record := range r.records {
+		if record.Project != "" {
+			out = append(out, record)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeRegistry) ProjectNames(context.Context) ([]string, error) {
 	var names []string
 	for _, record := range r.records {

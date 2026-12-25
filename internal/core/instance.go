@@ -312,3 +312,33 @@ func (a *App) portFree(ctx context.Context, port int) bool {
 	}
 	return true
 }
+
+// Instance returns the provisioned instance of the checkout around dir; false
+// when it has none.
+func (a *App) Instance(ctx context.Context, dir string) (Instance, bool, error) {
+	project, err := a.Load(ctx, dir)
+	if err != nil {
+		return Instance{}, false, err
+	}
+	return a.instance(ctx, project)
+}
+
+// Instances lists every provisioned instance on this machine, without the ports
+// its project shares.
+func (a *App) Instances(ctx context.Context) ([]Instance, error) {
+	records, err := a.deps.Registry.Instances(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the registry: %w", err)
+	}
+	out := make([]Instance, 0, len(records))
+	for _, record := range records {
+		project, _, readErr := a.deps.Registry.Record(ctx, record.Project)
+		if readErr != nil {
+			return nil, fmt.Errorf("read the registry: %w", readErr)
+		}
+		out = append(out, Instance{
+			ID: record.ID, ProjectID: record.Project, Name: project.Name, Root: record.Root, Ports: record.Ports,
+		})
+	}
+	return out, nil
+}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"syscall"
 	"time"
@@ -49,12 +50,26 @@ func (s ProcessState) String() string {
 	return "unknown"
 }
 
+// MarshalText writes the state by name.
+func (s ProcessState) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// UnmarshalText reads what [ProcessState.MarshalText] writes.
+func (s *ProcessState) UnmarshalText(text []byte) error {
+	for _, state := range []ProcessState{ProcessRunning, ProcessBackoff, ProcessFailed} {
+		if state.String() == string(text) {
+			*s = state
+			return nil
+		}
+	}
+	return fmt.Errorf("%q is not a process state", text)
+}
+
 // ProcessStatus is one supervised process.
 type ProcessStatus struct {
-	Key      ProcessKey
-	State    ProcessState
-	PID      int
-	Restarts int
+	Key      ProcessKey   `json:"key"`
+	State    ProcessState `json:"state"`
+	PID      int          `json:"pid"`
+	Restarts int          `json:"restarts"`
 }
 
 // ProcessIdentity tells a process from a later one with the same ID.

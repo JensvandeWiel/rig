@@ -9,10 +9,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"golang.org/x/term"
 
 	"github.com/JensvandeWiel/rig/cmd"
+	"github.com/JensvandeWiel/rig/internal/api"
 	"github.com/JensvandeWiel/rig/internal/config"
 	"github.com/JensvandeWiel/rig/internal/core"
 	"github.com/JensvandeWiel/rig/internal/execx"
@@ -21,6 +24,7 @@ import (
 	"github.com/JensvandeWiel/rig/internal/lang"
 	"github.com/JensvandeWiel/rig/internal/provider/nix"
 	"github.com/JensvandeWiel/rig/internal/registry"
+	"github.com/JensvandeWiel/rig/internal/supervisor"
 )
 
 func main() {
@@ -45,9 +49,19 @@ func run(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	runner := execx.Runner{}
+	records := registry.New(filepath.Join(stateDir, "registry.db"))
+	logs := supervisor.NewLogs(supervisor.LogsOptions{Dir: filepath.Join(stateDir, "logs")})
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	daemon := api.NewClient(api.ClientOptions{
+		Dir:    stateDir,
+		Logs:   logs,
+		Notify: func(message string) { fmt.Fprintln(os.Stderr, message) },
+		Spawn:  func(ctx context.Context) error { return spawn(ctx, runner, stateDir) },
+	})
 	app := core.New(core.Deps{
 		Repository: git.New(runner),
-		Registry:   registry.New(filepath.Join(stateDir, "registry.db")),
+		// Commands read the registry themselves; the daemon changes it.
+		Registry:   api.NewRegistry(records, daemon),
 		Codec:      config.Codec{},
 		Provider:   nix.New(nix.Options{Runner: runner, StateDir: stateDir, CacheDir: cacheDir}),
 		Frameworks: []core.Framework{framework.Laravel{}},
@@ -55,8 +69,21 @@ func run(ctx context.Context) (int, error) {
 		Version:    cmd.Version,
 	})
 	return cmd.Run(ctx, cmd.Options{
-		App:     app,
-		Runner:  runner,
+		App:    app,
+		Runner: runner,
+		Daemon: daemon,
+		Serve: func(ctx context.Context) error {
+			return api.Serve(ctx, api.ServerOptions{
+				Dir:      stateDir,
+				Registry: records,
+				Supervisor: supervisor.New(supervisor.Options{
+					Processes: runner, Store: records, Logs: logs, Logger: logger,
+				}),
+				Logs:    logs,
+				Logger:  logger,
+				Version: cmd.Version,
+			})
+		},
 		Dir:     dir,
 		Environ: os.Environ(),
 		Stdin:   os.Stdin,
@@ -66,6 +93,31 @@ func run(ctx context.Context) (int, error) {
 			return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 		},
 	}, os.Args[1:]), nil
+}
+
+// spawn starts this rig as the daemon, with a clean environment.
+func spawn(ctx context.Context, runner execx.Runner, stateDir string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find rig: %w", err)
+	}
+	if err = os.MkdirAll(stateDir, 0o700); err != nil {
+		return fmt.Errorf("create the state directory: %w", err)
+	}
+	return runner.Detach(ctx, filepath.Join(stateDir, api.LogName), cleanEnv(os.Environ()), self, "daemon")
+}
+
+// cleanEnv keeps what the daemon needs to find its files and tools. What is
+// particular to the shell that happened to start it stays behind.
+func cleanEnv(environ []string) []string {
+	keep := []string{
+		"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+		"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NIX_PATH", "NIX_PROFILES", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE",
+	}
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return !slices.Contains(keep, name)
+	})
 }
 
 // xdgDir returns rig's directory under an XDG base directory.

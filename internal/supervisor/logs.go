@@ -96,6 +96,10 @@ func (l *Logs) Append(key core.ProcessKey, stream, text string) error {
 func (l *Logs) Read(instance string, processes []string, after uint64) ([]core.LogEntry, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// The one that writes knows without looking when there is nothing new.
+	if next, known := l.next[instance]; known && after+1 >= next {
+		return nil, nil
+	}
 	return l.read(instance, processes, after)
 }
 

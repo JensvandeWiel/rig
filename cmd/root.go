@@ -29,6 +29,9 @@ type Runner interface {
 type Options struct {
 	App    *core.App
 	Runner Runner
+	Daemon Daemon
+	// Serve runs the daemon until ctx ends.
+	Serve func(ctx context.Context) error
 	// Dir is the working directory.
 	Dir string
 	// Environ is the environment of the caller.
@@ -109,6 +112,7 @@ func (c *cli) root(ran *bool) *cobra.Command {
 	root.AddCommand(
 		c.initCommand(), c.lockCommand(), c.updateCommand(), c.approveCommand(),
 		c.envCommand(), c.shellCommand(), c.execCommand(), c.direnvCommand(),
+		c.statusCommand(), c.logsCommand(), c.daemonCommand(),
 	)
 	return root
 }

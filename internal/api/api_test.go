@@ -1,0 +1,256 @@
+package api_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/JensvandeWiel/rig/internal/api"
+	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/execx"
+	"github.com/JensvandeWiel/rig/internal/registry"
+	"github.com/JensvandeWiel/rig/internal/supervisor"
+)
+
+const _timeout = 10 * time.Second
+
+// world is one state directory and the daemons that serve it.
+type world struct {
+	dir      string
+	registry *registry.Registry
+	logs     *supervisor.Logs
+
+	mu         sync.Mutex
+	supervisor *supervisor.Supervisor
+	spawned    int
+	notices    []string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	dir := t.TempDir()
+	return &world{
+		dir:      dir,
+		registry: registry.New(filepath.Join(dir, "registry.db")),
+		logs:     supervisor.NewLogs(supervisor.LogsOptions{Dir: filepath.Join(dir, "logs")}),
+	}
+}
+
+// serve starts a daemon of a protocol and waits for it at the end of the test.
+func (w *world) serve(t *testing.T, protocol int) {
+	t.Helper()
+	processes := supervisor.New(supervisor.Options{
+		Processes: execx.Runner{},
+		Store:     w.registry,
+		Logs:      w.logs,
+		Logger:    slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	done := make(chan error, 1)
+	go func() {
+		done <- api.Serve(ctx, api.ServerOptions{
+			Dir:        w.dir,
+			Registry:   w.registry,
+			Supervisor: processes,
+			Logs:       w.logs,
+			Logger:     slog.New(slog.DiscardHandler),
+			Version:    "1.0.0",
+			Protocol:   protocol,
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, api.ErrRunning) {
+			t.Error(err)
+		}
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.supervisor = processes
+}
+
+func (w *world) current() *supervisor.Supervisor {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.supervisor
+}
+
+// client returns a client that starts daemons of the current protocol.
+func (w *world) client(t *testing.T, protocol int) *api.Client {
+	t.Helper()
+	return api.NewClient(api.ClientOptions{
+		Dir:      w.dir,
+		Logs:     w.logs,
+		Protocol: protocol,
+		Notify:   func(message string) { w.notices = append(w.notices, message) },
+		Spawn: func(context.Context) error {
+			w.spawned++
+			w.serve(t, protocol)
+			return nil
+		},
+	})
+}
+
+func approval(project string) core.Approval {
+	config, lock := []byte("config"), []byte("lock")
+	return core.Approval{
+		ProjectID: project, Hash: core.ApprovalHash(config, lock), Config: config, Lock: lock, At: time.Now(),
+	}
+}
+
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(_timeout)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for " + what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A change starts the daemon, which makes it. Reading needs none.
+func TestChangesGoThroughTheDaemon(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	client := w.client(t, api.Protocol)
+	changes := api.NewRegistry(w.registry, client)
+
+	if got, err := client.Processes(t.Context(), ""); err != nil || len(got) != 0 || w.spawned != 0 {
+		t.Fatalf("%v %v after %d starts", got, err, w.spawned)
+	}
+	first := approval("p")
+	if err := changes.Approve(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := changes.RecordEnvrc(t.Context(), "p", "h"); err != nil {
+		t.Fatal(err)
+	}
+	record := core.Record{ID: "i", Project: "p", Root: "/a", Ports: map[string]int{"PORT_WEB": 20000}}
+	if err := changes.Save(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	if w.spawned != 1 {
+		t.Errorf("%d daemons started", w.spawned)
+	}
+	ok, err := changes.Approved(t.Context(), "p", first.Hash)
+	if err != nil || !ok {
+		t.Errorf("approved=%t %v", ok, err)
+	}
+	if got, found, readErr := changes.Record(t.Context(), "i"); readErr != nil || !found || got.Root != "/a" {
+		t.Errorf("%+v %v", got, readErr)
+	}
+	// An error keeps its text on the way back.
+	taken := core.Record{ID: "j", Project: "p", Ports: map[string]int{"PORT_WEB": 20000}}
+	if err = changes.Save(t.Context(), taken); err == nil || !strings.Contains(err.Error(), "save j") {
+		t.Errorf("got %v", err)
+	}
+	wrong := approval("p")
+	wrong.Lock = []byte("other")
+	if err = changes.Approve(t.Context(), wrong); err == nil {
+		t.Error("an approval of other files was stored")
+	}
+}
+
+func TestProcessesAndLogs(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	client := w.client(t, api.Protocol)
+	if err := api.NewRegistry(w.registry, client).RecordEnvrc(t.Context(), "p", "h"); err != nil {
+		t.Fatal(err)
+	}
+	spec := core.ProcessSpec{
+		Key:   core.ProcessKey{Instance: "i", Name: "web"},
+		Shell: "echo one; echo two; exec sleep 60",
+		Dir:   w.dir,
+		Env:   []string{"PATH=" + os.Getenv("PATH")},
+	}
+	if err := w.current().Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.Processes(t.Context(), "i")
+	if err != nil || len(got) != 1 || got[0].State != core.ProcessRunning || got[0].Key != spec.Key {
+		t.Errorf("%+v %v", got, err)
+	}
+	if other, otherErr := client.Processes(t.Context(), "another"); otherErr != nil || len(other) != 0 {
+		t.Errorf("%+v %v", other, otherErr)
+	}
+	texts := func(after uint64) []string {
+		entries, logErr := client.Logs(t.Context(), "i", []string{"web"}, after)
+		if logErr != nil {
+			t.Fatal(logErr)
+		}
+		out := make([]string, len(entries))
+		for i, e := range entries {
+			out[i] = e.Text
+		}
+		return out
+	}
+	eventually(t, "both lines", func() bool { return slices.Equal(texts(0), []string{"one", "two"}) })
+	if rest := texts(1); !slices.Equal(rest, []string{"two"}) {
+		t.Errorf("after the first: %q", rest)
+	}
+	if _, err = client.Logs(t.Context(), "../i", nil, 0); err == nil {
+		t.Error("a path was accepted as an instance")
+	}
+}
+
+func TestOnlyOneDaemonServes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	client := w.client(t, api.Protocol)
+	if err := api.NewRegistry(w.registry, client).RecordEnvrc(t.Context(), "p", "h"); err != nil {
+		t.Fatal(err)
+	}
+	err := api.Serve(t.Context(), api.ServerOptions{
+		Dir: w.dir, Supervisor: w.current(), Logger: slog.New(slog.DiscardHandler),
+	})
+	if !errors.Is(err, api.ErrRunning) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A newer client replaces the daemon, and an older one leaves it alone.
+func TestProtocolVersions(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serve(t, 1)
+	older := w.current()
+	eventually(t, "the daemon", func() bool {
+		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
+		return err == nil
+	})
+	spec := core.ProcessSpec{Key: core.ProcessKey{Instance: "i", Name: "web"}, Shell: "exec sleep 60", Dir: w.dir}
+	if err := older.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+
+	newer := api.NewRegistry(w.registry, w.client(t, 2))
+	if err := newer.RecordEnvrc(t.Context(), "p", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.notices) != 1 || !strings.Contains(w.notices[0], "i/web") || len(older.Status()) != 0 {
+		t.Errorf("notices %q, still running %v", w.notices, older.Status())
+	}
+
+	err := api.NewRegistry(w.registry, w.client(t, 1)).RecordEnvrc(t.Context(), "p", "h")
+	if core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("an older client: got %v", err)
+	}
+}
+
+func TestASocketPathThatIsTooLong(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 100))
+	err := api.Serve(t.Context(), api.ServerOptions{Dir: dir})
+	if core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("got %v", err)
+	}
+}

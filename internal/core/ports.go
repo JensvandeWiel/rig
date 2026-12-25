@@ -147,6 +147,8 @@ type Registry interface {
 	Approvals(ctx context.Context, projectID string) ([]Approval, error)
 	// RecordEnvrc remembers an .envrc that rig wrote.
 	RecordEnvrc(ctx context.Context, projectID, hash string) error
+	// Instances returns the records of every instance.
+	Instances(ctx context.Context) ([]Record, error)
 	// Record returns a project or instance; false when it is not known.
 	Record(ctx context.Context, id string) (Record, bool, error)
 	ProjectNames(ctx context.Context) ([]string, error)

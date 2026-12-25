@@ -18,7 +18,13 @@ rig init            # write rig.toml and rig.lock
 rig approve         # read them, then allow them on this machine
 rig exec -- php -v  # or: rig shell
 rig direnv          # load the toolchain when you enter the folder
+rig status          # this checkout's ports and processes; --all for every one
+rig logs -f         # follow the logs of its processes
 ```
+
+`rig approve` and `rig direnv` start a background daemon when none runs. It is
+the only one that writes `rig`'s registry. Its own messages are in
+`~/.local/state/rig/daemon.log`, and `status` and `logs` work without it.
 
 There are no releases yet. Build it with
 `nix develop --command go build -o bin/rig ./cmd/rig`.
