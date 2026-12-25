@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/JensvandeWiel/rig/internal/core"
@@ -34,6 +36,48 @@ func (Laravel) Name() string { return "laravel" }
 
 // Runtimes implements [core.Framework].
 func (Laravel) Runtimes() []string { return []string{"php", "js"} }
+
+// ManagedEnv implements [core.Framework].
+func (Laravel) ManagedEnv() []string {
+	return []string{"APP_URL", "DB_*", "REDIS_*", "MAIL_HOST", "MAIL_PORT", "MAIL_MAILER"}
+}
+
+// Env implements [core.Framework]. An empty DB_URL or REDIS_URL keeps one in
+// .env from taking over.
+func (l Laravel) Env(cfg core.Config, instance core.Instance) []core.EnvVar {
+	var out []core.EnvVar
+	set := func(name, value string) {
+		out = append(out, core.EnvVar{Name: name, Value: value, Source: l.Name()})
+	}
+	const host = "127.0.0.1"
+	// HTTPS addresses come with the proxy.
+	set("APP_URL", "http://"+net.JoinHostPort(host, strconv.Itoa(instance.Ports["PORT_WEB"])))
+	_, postgres := cfg.Services[core.ServicePostgres]
+	_, mysql := cfg.Services[core.ServiceMySQL]
+	switch {
+	case postgres:
+		set("DB_CONNECTION", "pgsql")
+		set("DB_URL", "")
+		set("DB_HOST", host)
+		set("DB_PORT", strconv.Itoa(instance.Ports[core.ServicePostgres.String()]))
+		set("DB_DATABASE", instance.Database())
+		set("DB_USERNAME", core.RoleDev)
+		set("DB_PASSWORD", instance.Secrets[core.RoleDev])
+	case !mysql:
+		set("DB_CONNECTION", "sqlite")
+		set("DB_URL", "")
+		set("DB_DATABASE", filepath.Join(instance.Root, "database", "database.sqlite"))
+	}
+	if _, ok := cfg.Services[core.ServiceValkey]; ok {
+		set("REDIS_URL", "")
+		set("REDIS_HOST", host)
+		set("REDIS_PORT", strconv.Itoa(instance.Ports[core.ServiceValkey.String()]))
+		set("REDIS_PASSWORD", instance.Secrets[core.SecretValkey])
+		set("REDIS_DB", "0")
+		set("REDIS_CACHE_DB", "1")
+	}
+	return out
+}
 
 // Detect implements [core.Framework].
 func (Laravel) Detect(_ context.Context, dir string) (bool, error) {

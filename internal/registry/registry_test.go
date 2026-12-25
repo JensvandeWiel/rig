@@ -68,3 +68,48 @@ func TestApprovals(t *testing.T) {
 		t.Errorf("mode %v", info.Mode())
 	}
 }
+
+func TestRecords(t *testing.T) {
+	t.Parallel()
+	r := registry.New(filepath.Join(t.TempDir(), "registry.db"))
+	project := core.Record{ID: "p", Name: "shop", Secrets: map[string]string{"rig_dev": "one"}}
+	instance := core.Record{ID: "i", Project: "p", Root: "/a", Ports: map[string]int{"PORT_WEB": 20000}}
+	if err := r.Save(t.Context(), project, instance); err != nil {
+		t.Fatal(err)
+	}
+	// Saving again moves the root but never changes a port or a secret.
+	project.Secrets["rig_dev"] = "two"
+	instance.Root, instance.Ports["PORT_WEB"] = "/b", 20001
+	if err := r.Save(t.Context(), project, instance); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := r.Record(t.Context(), "i")
+	if err != nil || !found || got.Root != "/b" || got.Ports["PORT_WEB"] != 20000 || got.Project != "p" {
+		t.Errorf("instance %+v %t %v", got, found, err)
+	}
+	got, _, err = r.Record(t.Context(), "p")
+	if err != nil || got.Secrets["rig_dev"] != "one" {
+		t.Errorf("project %+v %v", got, err)
+	}
+	ports, err := r.UsedPorts(t.Context())
+	if err != nil || !ports[20000] || len(ports) != 1 {
+		t.Errorf("ports %v %v", ports, err)
+	}
+
+	// A taken port or project name fails, and stores nothing of the save.
+	for name, record := range map[string]core.Record{
+		"port": {ID: "j", Project: "p", Ports: map[string]int{"PORT_WEB": 20000}},
+		"name": {ID: "q", Name: "shop"},
+	} {
+		if err = r.Save(t.Context(), record); err == nil {
+			t.Errorf("a taken %s was accepted", name)
+		}
+		if _, stored, readErr := r.Record(t.Context(), record.ID); readErr != nil || stored {
+			t.Errorf("%s: stored=%t %v", name, stored, readErr)
+		}
+	}
+	names, err := r.ProjectNames(t.Context())
+	if err != nil || len(names) != 1 {
+		t.Errorf("names %v %v", names, err)
+	}
+}

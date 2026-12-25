@@ -49,7 +49,7 @@ func TestToolchainNeedsApproval(t *testing.T) {
 	t.Parallel()
 	w := initialised(t)
 
-	_, err := w.app.Toolchain(t.Context(), w.root)
+	_, err := w.app.Environment(t.Context(), w.root)
 	if core.CodeOf(err) != core.CodeApprovalNeeded {
 		t.Fatalf("got %v, want approval needed", err)
 	}
@@ -61,12 +61,12 @@ func TestToolchainNeedsApproval(t *testing.T) {
 	}
 
 	w.approve(t)
-	env, err := w.app.Toolchain(t.Context(), w.root)
+	env, err := w.app.Environment(t.Context(), w.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(env.Path, []string{"/fake/bin"}) {
-		t.Errorf("path is %v", env.Path)
+	if !slices.Equal(env.Toolchain.Path, []string{"/fake/bin"}) {
+		t.Errorf("path is %v", env.Toolchain.Path)
 	}
 }
 
@@ -128,12 +128,12 @@ func TestStaleAndTooNewLocksAreRefused(t *testing.T) {
 	lock := w.read(t, "rig.lock")
 
 	w.replace(t, "rig.lock", strings.Replace(lock, `"0.2.0"`, `"0.10.0"`, 1))
-	if _, err := w.app.Toolchain(t.Context(), w.root); core.CodeOf(err) != core.CodeConfig {
+	if _, err := w.app.Environment(t.Context(), w.root); core.CodeOf(err) != core.CodeConfig {
 		t.Errorf("newer lock: got %v", err)
 	}
 	w.replace(t, "rig.lock", lock)
 	w.replace(t, "rig.toml", strings.Replace(w.read(t, "rig.toml"), `sbcl = "2"`, `sbcl = "3"`, 1))
-	if _, err := w.app.Toolchain(t.Context(), w.root); core.CodeOf(err) != core.CodeLockStale {
+	if _, err := w.app.Environment(t.Context(), w.root); core.CodeOf(err) != core.CodeLockStale {
 		t.Errorf("changed settings: got %v", err)
 	}
 }

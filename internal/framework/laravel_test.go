@@ -72,3 +72,40 @@ func TestConfigure(t *testing.T) {
 		t.Errorf("vite: %q", cfg.Processes["vite"])
 	}
 }
+
+func TestEnv(t *testing.T) {
+	t.Parallel()
+	instance := core.Instance{
+		Name:    "my-shop",
+		Root:    "/p",
+		Ports:   map[string]int{"PORT_WEB": 20000, "postgres": 20001, "valkey": 20002},
+		Secrets: map[string]string{core.RoleDev: "dev", core.SecretValkey: "cache"},
+	}
+	values := func(cfg core.Config) map[string]string {
+		out := map[string]string{}
+		for _, v := range (framework.Laravel{}).Env(cfg, instance) {
+			if !core.MatchesManaged(framework.Laravel{}.ManagedEnv(), v.Name) {
+				t.Errorf("%s is set but not managed", v.Name)
+			}
+			out[v.Name] = v.Value
+		}
+		return out
+	}
+	services := make(map[core.ServiceKind]core.Service)
+	services[core.ServicePostgres] = core.Service{Version: "18"}
+	services[core.ServiceValkey] = core.Service{Version: "9"}
+	got := values(core.Config{Services: services})
+	for name, want := range map[string]string{
+		"APP_URL": "http://127.0.0.1:20000", "DB_CONNECTION": "pgsql", "DB_PORT": "20001",
+		"DB_DATABASE": "my_shop", "DB_USERNAME": "rig_dev", "DB_PASSWORD": "dev", "DB_URL": "",
+		"REDIS_PORT": "20002", "REDIS_PASSWORD": "cache",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+	got = values(core.Config{})
+	if got["DB_CONNECTION"] != "sqlite" || got["DB_DATABASE"] != filepath.Join("/p", "database", "database.sqlite") {
+		t.Errorf("without services: %v", got)
+	}
+}

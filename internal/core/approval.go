@@ -72,27 +72,6 @@ func (a *App) Approve(ctx context.Context, review Review) error {
 	return nil
 }
 
-// Toolchain returns the environment of the checkout around dir. Nothing of an
-// unapproved configuration is built or returned.
-func (a *App) Toolchain(ctx context.Context, dir string) (Environment, error) {
-	project, err := a.Load(ctx, dir)
-	if err != nil {
-		return Environment{}, err
-	}
-	lock, err := a.currentLock(project)
-	if err != nil {
-		return Environment{}, err
-	}
-	if err = a.requireApproval(ctx, project); err != nil {
-		return Environment{}, err
-	}
-	env, err := a.deps.Provider.Environment(ctx, lock)
-	if err != nil {
-		return Environment{}, fmt.Errorf("prepare the toolchain: %w", err)
-	}
-	return env, nil
-}
-
 func (a *App) requireApproval(ctx context.Context, project *Project) error {
 	review, err := a.review(ctx, project)
 	if err != nil {

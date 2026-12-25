@@ -1,0 +1,292 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	_firstPort = 20000
+	_lastPort  = 29999
+
+	_passwordBytes = 24
+
+	// A database name before "__test" leaves room for Laravel's "_test_<n>"
+	// within the 63 characters PostgreSQL allows.
+	_databaseLength = 48
+	_hashLength     = 8
+)
+
+// The database roles of a project, and the names of the secrets.
+const (
+	RoleDev  = "rig_dev"
+	RoleTest = "rig_test"
+	RoleRead = "rig_read"
+	// SecretValkey is the password of an instance's Valkey.
+	SecretValkey = "valkey"
+)
+
+// Record is what the registry keeps of a project or of an instance.
+type Record struct {
+	ID string
+	// Project is the ID of the instance's project, and empty for a project.
+	Project string
+	// Name of a project, unique on this machine.
+	Name string
+	// Root of an instance's checkout.
+	Root    string
+	Ports   map[string]int
+	Secrets map[string]string
+}
+
+// Instance is one provisioned checkout.
+type Instance struct {
+	ID        string
+	ProjectID string
+	// Name of the project, unique on this machine.
+	Name string
+	Root string
+	// Slug is empty for the main checkout.
+	Slug string
+	// Ports has the PORT_* variables, and one port for each service.
+	Ports map[string]int
+	// Secrets has a password for each database role and for Valkey.
+	Secrets map[string]string
+}
+
+// Database is the name of the instance's development database.
+func (i Instance) Database() string { return DatabaseName(i.Name, i.Slug) }
+
+// TestDatabase is the name of the instance's test database.
+func (i Instance) TestDatabase() string { return i.Database() + "__test" }
+
+// DatabaseName joins the project's name and the worktree's slug. "-" becomes
+// "_", so that "__" only ever separates parts.
+func DatabaseName(project, slug string) string {
+	name := strings.ReplaceAll(project, "-", "_")
+	if slug != "" {
+		name += "__" + strings.ReplaceAll(slug, "-", "_")
+	}
+	if len(name) <= _databaseLength {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	short := hex.EncodeToString(sum[:])[:_hashLength]
+	return strings.TrimRight(name[:_databaseLength-_hashLength-1], "_") + "_" + short
+}
+
+var _portReference = regexp.MustCompile(`\$\{(PORT_[A-Z0-9_]+)\}`)
+
+// portNames lists the PORT_* variables the configuration uses.
+func portNames(cfg Config) []string {
+	names := map[string]bool{"PORT_WEB": true}
+	for _, commands := range []map[string]string{cfg.Processes, cfg.Commands} {
+		for _, command := range commands {
+			for _, match := range _portReference.FindAllStringSubmatch(command, -1) {
+				names[match[1]] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+// databaseServer returns the database service of the project, if any.
+func databaseServer(cfg Config) (ServiceKind, bool) {
+	for _, kind := range []ServiceKind{ServicePostgres, ServiceMySQL} {
+		if _, ok := cfg.Services[kind]; ok {
+			return kind, true
+		}
+	}
+	return 0, false
+}
+
+// serverPortName names the port of a database server. There is one server for
+// each project and major version.
+func serverPortName(kind ServiceKind, version string) string {
+	major, _, _ := strings.Cut(version, ".")
+	return kind.String() + "-" + major
+}
+
+// instanceOf combines the two records of an instance.
+func instanceOf(cfg Config, project, instance Record) Instance {
+	out := Instance{
+		ID:        instance.ID,
+		ProjectID: project.ID,
+		Name:      project.Name,
+		Root:      instance.Root,
+		Ports:     map[string]int{},
+		Secrets:   map[string]string{},
+	}
+	maps.Copy(out.Ports, instance.Ports)
+	maps.Copy(out.Secrets, project.Secrets)
+	maps.Copy(out.Secrets, instance.Secrets)
+	if kind, ok := databaseServer(cfg); ok {
+		out.Ports[kind.String()] = project.Ports[serverPortName(kind, cfg.Services[kind].Version)]
+	}
+	return out
+}
+
+// Provision gives the checkout around dir its names, ports and passwords. What
+// it has already stays.
+func (a *App) Provision(ctx context.Context, dir string) (Instance, error) {
+	project, err := a.Load(ctx, dir)
+	if err != nil {
+		return Instance{}, err
+	}
+	if _, err = a.currentLock(project); err != nil {
+		return Instance{}, err
+	}
+	if err = a.requireApproval(ctx, project); err != nil {
+		return Instance{}, err
+	}
+	if project.Checkout.Linked() {
+		return Instance{}, &Error{
+			Code:    CodeUsage,
+			Message: "git worktrees are not supported yet",
+			Next:    "use the main checkout",
+		}
+	}
+	projectID, err := a.deps.Repository.ProjectID(ctx, project.Checkout)
+	if err != nil {
+		return Instance{}, fmt.Errorf("read the project ID: %w", err)
+	}
+	instanceID, err := a.deps.Repository.EnsureInstanceID(ctx, project.Checkout)
+	if err != nil {
+		return Instance{}, fmt.Errorf("name the instance: %w", err)
+	}
+	records, err := a.records(ctx, project, projectID, instanceID)
+	if err != nil {
+		return Instance{}, err
+	}
+	if err = a.deps.Registry.Save(ctx, records[0], records[1]); err != nil {
+		return Instance{}, fmt.Errorf("store the instance: %w", err)
+	}
+	return instanceOf(project.Config, records[0], records[1]), nil
+}
+
+// records returns the project's and the instance's record, with everything the
+// configuration needs filled in.
+func (a *App) records(ctx context.Context, p *Project, projectID, instanceID string) ([2]Record, error) {
+	var out [2]Record
+	for i, id := range []string{projectID, instanceID} {
+		record, _, err := a.deps.Registry.Record(ctx, id)
+		if err != nil {
+			return out, fmt.Errorf("read the registry: %w", err)
+		}
+		record.ID = id
+		if record.Ports == nil {
+			record.Ports = map[string]int{}
+		}
+		if record.Secrets == nil {
+			record.Secrets = map[string]string{}
+		}
+		out[i] = record
+	}
+	project, instance := &out[0], &out[1]
+	instance.Project, instance.Root = projectID, p.Checkout.Root
+	if project.Name == "" {
+		name, err := a.freeName(ctx, p.Config.Name)
+		if err != nil {
+			return out, err
+		}
+		project.Name = name
+	}
+
+	cfg := p.Config
+	var projectPorts []string
+	instancePorts := portNames(cfg)
+	if kind, ok := databaseServer(cfg); ok {
+		projectPorts = append(projectPorts, serverPortName(kind, cfg.Services[kind].Version))
+		for _, role := range []string{RoleDev, RoleTest, RoleRead} {
+			addSecret(project.Secrets, role)
+		}
+	}
+	if _, ok := cfg.Services[ServiceValkey]; ok {
+		instancePorts = append(instancePorts, ServiceValkey.String())
+		addSecret(instance.Secrets, SecretValkey)
+	}
+	return out, a.addPorts(ctx, map[*Record][]string{project: projectPorts, instance: instancePorts})
+}
+
+// freeName returns name, with a number when another project has it.
+func (a *App) freeName(ctx context.Context, name string) (string, error) {
+	taken, err := a.deps.Registry.ProjectNames(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read the project names: %w", err)
+	}
+	// Names that differ only in "-" and "_" would share a database name.
+	used := func(candidate string) bool {
+		return slices.ContainsFunc(taken, func(other string) bool {
+			return DatabaseName(other, "") == DatabaseName(candidate, "")
+		})
+	}
+	candidate := name
+	for n := 2; used(candidate); n++ {
+		candidate = name + "-" + strconv.Itoa(n)
+	}
+	return candidate, nil
+}
+
+func addSecret(secrets map[string]string, name string) {
+	if secrets[name] != "" {
+		return
+	}
+	raw := make([]byte, _passwordBytes)
+	// Read never fails, see the documentation of crypto/rand.
+	_, _ = rand.Read(raw)
+	secrets[name] = hex.EncodeToString(raw)
+}
+
+// addPorts gives each record the ports it does not have yet.
+func (a *App) addPorts(ctx context.Context, wanted map[*Record][]string) error {
+	used, err := a.deps.Registry.UsedPorts(ctx)
+	if err != nil {
+		return fmt.Errorf("read the used ports: %w", err)
+	}
+	next := _firstPort
+	for record, names := range wanted {
+		for _, name := range names {
+			if record.Ports[name] != 0 {
+				continue
+			}
+			for next <= _lastPort && (used[next] || !a.portFree(ctx, next)) {
+				next++
+			}
+			if next > _lastPort {
+				return errors.New("no free port left between 20000 and 29999")
+			}
+			record.Ports[name] = next
+			used[next] = true
+		}
+	}
+	return nil
+}
+
+func (a *App) portFree(ctx context.Context, port int) bool {
+	if a.deps.PortFree != nil {
+		return a.deps.PortFree(port)
+	}
+	var config net.ListenConfig
+	// macOS lets a loopback listener and one on every address share a port, so
+	// both are tried.
+	for _, host := range []string{"127.0.0.1", "0.0.0.0"} {
+		listener, err := config.Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			return false
+		}
+		if listener.Close() != nil {
+			return false
+		}
+	}
+	return true
+}

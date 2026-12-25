@@ -47,6 +47,12 @@ func (j JavaScript) Schema() core.ConfigSchema {
 	}
 }
 
+// ManagedEnv implements [core.Runtime].
+func (JavaScript) ManagedEnv() []string { return nil }
+
+// Env implements [core.Runtime].
+func (JavaScript) Env(core.Config, core.Instance) []core.EnvVar { return nil }
+
 type jsChoice struct {
 	runtime string
 	manager string

@@ -69,7 +69,7 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 	if err = app.Approve(t.Context(), review); err != nil {
 		t.Fatal(err)
 	}
-	env, err := app.Toolchain(t.Context(), root)
+	env, err := app.Environment(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 	}
 	// The versions must come from the toolchain, not from the machine.
 	for _, tool := range []string{"php", "composer", "node", "bun", "psql", "valkey-server"} {
-		found := slices.ContainsFunc(env.Path, func(path string) bool {
+		found := slices.ContainsFunc(env.Toolchain.Path, func(path string) bool {
 			_, statErr := os.Stat(filepath.Join(path, tool))
 			return statErr == nil
 		})

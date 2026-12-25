@@ -1,0 +1,137 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The sources of a variable that are not an adapter's name.
+const (
+	SourceVars = "env.vars"
+	SourceRig  = "rig"
+)
+
+// EnvVar is one variable and where it comes from.
+type EnvVar struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Source string `json:"source"`
+}
+
+// Resolved is the environment of a checkout.
+type Resolved struct {
+	// Toolchain is what the provider adds to every mode.
+	Toolchain Environment `json:"toolchain"`
+	Mode      EnvMode     `json:"mode"`
+	// Variables are injected into processes in process mode only. In file mode
+	// they go into .env, and in off mode they are only shown.
+	Variables []EnvVar `json:"variables,omitempty"`
+	// Managed are the names rig owns. A trailing "*" matches any rest. Values
+	// inherited under these names may belong to another checkout.
+	Managed []string `json:"managed,omitempty"`
+}
+
+// MatchesManaged reports whether name is one of the managed names.
+func MatchesManaged(patterns []string, name string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
+			return strings.HasPrefix(name, prefix)
+		}
+		return pattern == name
+	})
+}
+
+// managedNames lists what rig and the adapters own.
+func managedNames(framework Framework, runtimes []Runtime) []string {
+	names := append([]string{"PORT_*"}, framework.ManagedEnv()...)
+	for _, runtime := range runtimes {
+		names = append(names, runtime.ManagedEnv()...)
+	}
+	return names
+}
+
+// Environment returns the environment of the checkout around dir. Nothing of
+// an unapproved configuration is built or returned.
+func (a *App) Environment(ctx context.Context, dir string) (Resolved, error) {
+	project, err := a.Load(ctx, dir)
+	if err != nil {
+		return Resolved{}, err
+	}
+	lock, err := a.currentLock(project)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if err = a.requireApproval(ctx, project); err != nil {
+		return Resolved{}, err
+	}
+	toolchain, err := a.deps.Provider.Environment(ctx, lock)
+	if err != nil {
+		return Resolved{}, fmt.Errorf("prepare the toolchain: %w", err)
+	}
+	variables, err := a.variables(ctx, project)
+	if err != nil {
+		return Resolved{}, err
+	}
+	resolved := Resolved{Toolchain: toolchain, Mode: project.Config.Env.Mode, Variables: variables}
+	if resolved.Mode != EnvOff {
+		resolved.Managed = managedNames(project.Framework, project.Runtimes)
+	}
+	return resolved, nil
+}
+
+// variables lists env.vars and, once the instance is provisioned, what rig
+// manages for it.
+func (a *App) variables(ctx context.Context, p *Project) ([]EnvVar, error) {
+	var out []EnvVar
+	for _, name := range slices.Sorted(maps.Keys(p.Config.Env.Vars)) {
+		out = append(out, EnvVar{Name: name, Value: p.Config.Env.Vars[name], Source: SourceVars})
+	}
+	instance, ok, err := a.instance(ctx, p)
+	if err != nil || !ok {
+		return out, err
+	}
+	for _, name := range portNames(p.Config) {
+		if port := instance.Ports[name]; port != 0 {
+			out = append(out, EnvVar{Name: name, Value: strconv.Itoa(port), Source: SourceRig})
+		}
+	}
+	out = append(out, p.Framework.Env(p.Config, instance)...)
+	for _, runtime := range p.Runtimes {
+		out = append(out, runtime.Env(p.Config, instance)...)
+	}
+	return out, nil
+}
+
+// instance reads the provisioned instance of the checkout; false when there is
+// none.
+func (a *App) instance(ctx context.Context, p *Project) (Instance, bool, error) {
+	projectID, err := a.deps.Repository.ProjectID(ctx, p.Checkout)
+	if err != nil {
+		return Instance{}, false, fmt.Errorf("read the project ID: %w", err)
+	}
+	instanceID, err := a.deps.Repository.InstanceID(ctx, p.Checkout)
+	if err != nil {
+		return Instance{}, false, fmt.Errorf("read the instance ID: %w", err)
+	}
+	if projectID == "" || instanceID == "" {
+		return Instance{}, false, nil
+	}
+	project, _, err := a.deps.Registry.Record(ctx, projectID)
+	if err != nil {
+		return Instance{}, false, fmt.Errorf("read the registry: %w", err)
+	}
+	instance, found, err := a.deps.Registry.Record(ctx, instanceID)
+	if err != nil {
+		return Instance{}, false, fmt.Errorf("read the registry: %w", err)
+	}
+	// A copied repository keeps its IDs, but is another checkout.
+	if !found || instance.Root != p.Checkout.Root {
+		return Instance{}, false, nil
+	}
+	project.ID, instance.ID = projectID, instanceID
+	return instanceOf(p.Config, project, instance), true, nil
+}

@@ -8,23 +8,41 @@ import (
 	"github.com/JensvandeWiel/rig/internal/envbuild"
 )
 
-func env() core.Environment {
-	return core.Environment{Path: []string{"/a", "/b"}, Vars: map[string]string{"X": "it's $HOME"}}
+func env() core.Resolved {
+	return core.Resolved{
+		Toolchain: core.Environment{Path: []string{"/a", "/b"}},
+		Mode:      core.EnvProcess,
+		Variables: []core.EnvVar{{Name: "X", Value: "it's $HOME"}},
+		Managed:   []string{"DB_*"},
+	}
 }
 
 func TestMerge(t *testing.T) {
 	t.Parallel()
-	got := envbuild.Merge([]string{"PATH=/usr/bin", "X=old", "HOME=/h"}, env())
+	got := envbuild.Merge([]string{"PATH=/usr/bin", "X=old", "HOME=/h", "DB_HOST=stale"}, env())
 	want := []string{"HOME=/h", "PATH=/a:/b:/usr/bin", "X=it's $HOME"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
+// Only process mode injects. In every mode a stale value is taken away.
+func TestOtherModesInjectNothing(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []core.EnvMode{core.EnvFile, core.EnvOff} {
+		resolved := env()
+		resolved.Mode, resolved.Toolchain = mode, core.Environment{}
+		got := envbuild.Merge([]string{"DB_HOST=stale", "HOME=/h"}, resolved)
+		if !slices.Equal(got, []string{"HOME=/h"}) {
+			t.Errorf("%s: %q", mode, got)
+		}
+	}
+}
+
 func TestExport(t *testing.T) {
 	t.Parallel()
-	const want = "export X='it'\\''s $HOME'\nexport PATH='/a:/b'\"${PATH:+:$PATH}\"\n"
-	if got := envbuild.Export(env()); got != want {
+	const want = "unset DB_HOST\nexport X='it'\\''s $HOME'\nexport PATH='/a:/b'\"${PATH:+:$PATH}\"\n"
+	if got := envbuild.Export([]string{"DB_HOST=stale", "HOME=/h"}, env()); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

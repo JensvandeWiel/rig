@@ -4,6 +4,7 @@ package envbuild
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,14 +13,30 @@ import (
 
 const _path = "PATH"
 
-// Merge returns base with env applied to it.
-func Merge(base []string, env core.Environment) []string {
+// injected are the variables that go into the environment of a process.
+func injected(resolved core.Resolved) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, resolved.Toolchain.Vars)
+	if resolved.Mode == core.EnvProcess {
+		for _, v := range resolved.Variables {
+			out[v.Name] = v.Value
+		}
+	}
+	return out
+}
+
+// Merge returns base with the environment applied to it. Inherited managed
+// variables are removed first: they may belong to another checkout.
+func Merge(base []string, resolved core.Resolved) []string {
 	values := map[string]string{}
 	for _, entry := range base {
 		name, value, _ := strings.Cut(entry, "=")
-		values[name] = value
+		if !core.MatchesManaged(resolved.Managed, name) {
+			values[name] = value
+		}
 	}
-	maps.Copy(values, env.Vars)
+	maps.Copy(values, injected(resolved))
+	env := resolved.Toolchain
 	if len(env.Path) > 0 {
 		path := strings.Join(env.Path, ":")
 		if values[_path] != "" {
@@ -34,12 +51,24 @@ func Merge(base []string, env core.Environment) []string {
 	return out
 }
 
-// Export returns the lines a bash or zsh shell evaluates to get env.
-func Export(env core.Environment) string {
+var _shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Export returns the lines a bash or zsh shell evaluates to get the
+// environment. base is the shell's environment now.
+func Export(base []string, resolved core.Resolved) string {
 	var b strings.Builder
-	for _, name := range slices.Sorted(maps.Keys(env.Vars)) {
-		b.WriteString("export " + name + "=" + quote(env.Vars[name]) + "\n")
+	values := injected(resolved)
+	for _, entry := range slices.Sorted(slices.Values(base)) {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, set := values[name]; !set && _shellName.MatchString(name) &&
+			core.MatchesManaged(resolved.Managed, name) {
+			b.WriteString("unset " + name + "\n")
+		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		b.WriteString("export " + name + "=" + quote(values[name]) + "\n")
+	}
+	env := resolved.Toolchain
 	if len(env.Path) > 0 {
 		b.WriteString("export " + _path + "=" + quote(strings.Join(env.Path, ":")) + `"${PATH:+:$PATH}"` + "\n")
 	}

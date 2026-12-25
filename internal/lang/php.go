@@ -34,6 +34,15 @@ func (p PHP) Schema() core.ConfigSchema {
 	}
 }
 
+// ManagedEnv implements [core.Runtime].
+func (PHP) ManagedEnv() []string { return []string{"PHP_CLI_SERVER_WORKERS"} }
+
+// Env implements [core.Runtime]. More than one worker lets artisan serve answer
+// the app's requests to itself.
+func (PHP) Env(core.Config, core.Instance) []core.EnvVar {
+	return []core.EnvVar{{Name: "PHP_CLI_SERVER_WORKERS", Value: "4", Source: _php}}
+}
+
 // protectedINI reports whether a php.ini key belongs to rig: paths, TLS and
 // anything that loads code or runs a command.
 func protectedINI(key string) bool {

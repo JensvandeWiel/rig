@@ -37,12 +37,18 @@ func (p *fakeProvider) Environment(context.Context, core.ProviderLock) (core.Env
 }
 
 type fakeRepository struct {
-	root string
-	id   string
+	root     string
+	id       string
+	instance string
+	linked   bool
 }
 
 func (r *fakeRepository) Find(context.Context, string) (core.Checkout, error) {
-	return core.Checkout{Root: r.root, CommonDir: r.root}, nil
+	checkout := core.Checkout{Root: r.root, CommonDir: r.root, GitDir: r.root}
+	if r.linked {
+		checkout.GitDir = r.root + "/worktree"
+	}
+	return checkout, nil
 }
 
 func (r *fakeRepository) ProjectID(context.Context, core.Checkout) (string, error) { return r.id, nil }
@@ -52,7 +58,17 @@ func (r *fakeRepository) EnsureProjectID(context.Context, core.Checkout) (string
 	return r.id, nil
 }
 
+func (r *fakeRepository) InstanceID(context.Context, core.Checkout) (string, error) {
+	return r.instance, nil
+}
+
+func (r *fakeRepository) EnsureInstanceID(context.Context, core.Checkout) (string, error) {
+	r.instance = "instance"
+	return r.instance, nil
+}
+
 type fakeRegistry struct {
+	records   map[string]core.Record
 	approvals []core.Approval
 	envrc     []string
 }
@@ -80,7 +96,45 @@ func (r *fakeRegistry) RecordEnvrc(_ context.Context, _, hash string) error {
 	return nil
 }
 
+func (r *fakeRegistry) Record(_ context.Context, id string) (core.Record, bool, error) {
+	record, ok := r.records[id]
+	return record, ok, nil
+}
+
+func (r *fakeRegistry) ProjectNames(context.Context) ([]string, error) {
+	var names []string
+	for _, record := range r.records {
+		if record.Project == "" {
+			names = append(names, record.Name)
+		}
+	}
+	return names, nil
+}
+
+func (r *fakeRegistry) UsedPorts(context.Context) (map[int]bool, error) {
+	used := map[int]bool{}
+	for _, record := range r.records {
+		for _, port := range record.Ports {
+			used[port] = true
+		}
+	}
+	return used, nil
+}
+
+func (r *fakeRegistry) Save(_ context.Context, records ...core.Record) error {
+	if r.records == nil {
+		r.records = map[string]core.Record{}
+	}
+	for _, record := range records {
+		r.records[record.ID] = record
+	}
+	return nil
+}
+
 type fakeRuntime struct{}
+
+func (fakeRuntime) ManagedEnv() []string                         { return []string{"LISP_PORT"} }
+func (fakeRuntime) Env(core.Config, core.Instance) []core.EnvVar { return nil }
 
 func (fakeRuntime) Name() string { return "lisp" }
 
@@ -112,11 +166,18 @@ func (fakeFramework) Configure(context.Context, string, *core.Config, core.Scrip
 	return nil
 }
 
+func (fakeFramework) ManagedEnv() []string { return []string{"DB_*"} }
+
+func (fakeFramework) Env(_ core.Config, instance core.Instance) []core.EnvVar {
+	return []core.EnvVar{{Name: "DB_DATABASE", Value: instance.Database(), Source: "web"}}
+}
+
 type world struct {
-	app      *core.App
-	provider *fakeProvider
-	registry *fakeRegistry
-	root     string
+	app        *core.App
+	provider   *fakeProvider
+	repository *fakeRepository
+	registry   *fakeRegistry
+	root       string
 }
 
 func newWorld(t *testing.T) *world {
@@ -126,17 +187,20 @@ func newWorld(t *testing.T) *world {
 		registry: &fakeRegistry{},
 		root:     filepath.Join(t.TempDir(), "My Shop!"),
 	}
+	w.repository = &fakeRepository{root: w.root}
 	if err := os.Mkdir(w.root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	w.app = core.New(core.Deps{
-		Repository: &fakeRepository{root: w.root},
+		Repository: w.repository,
 		Registry:   w.registry,
 		Codec:      config.Codec{},
 		Provider:   w.provider,
 		Frameworks: []core.Framework{fakeFramework{}},
 		Runtimes:   []core.Runtime{fakeRuntime{}},
 		Version:    "0.2.0",
+		// Every other port is taken by someone else.
+		PortFree: func(port int) bool { return port%2 == 0 },
 	})
 	return w
 }

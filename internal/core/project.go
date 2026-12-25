@@ -31,6 +31,8 @@ type Deps struct {
 	Runtimes   []Runtime
 	// Version is the version of this rig.
 	Version string
+	// PortFree reports whether a port can be listened on. Nil tries it.
+	PortFree func(port int) bool
 }
 
 // App holds the use cases.

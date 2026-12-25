@@ -39,7 +39,7 @@ func New(runner Runner) *Repository { return &Repository{runner: runner} }
 // Find returns the checkout that dir is in.
 func (r *Repository) Find(ctx context.Context, dir string) (core.Checkout, error) {
 	out, err := r.runner.Output(ctx, dir, "git",
-		"rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+		"rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir")
 	if err != nil {
 		return core.Checkout{}, &core.Error{
 			Code:    core.CodeNotProject,
@@ -47,55 +47,77 @@ func (r *Repository) Find(ctx context.Context, dir string) (core.Checkout, error
 			Err:     err,
 		}
 	}
-	root, common, ok := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if !ok {
+	const parts = 3
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != parts {
 		return core.Checkout{}, fmt.Errorf("unexpected output of git rev-parse: %q", out)
 	}
-	return core.Checkout{Root: root, CommonDir: common}, nil
+	return core.Checkout{Root: lines[0], CommonDir: lines[1], GitDir: lines[2]}, nil
 }
 
-func idFile(checkout core.Checkout) string {
+func projectFile(checkout core.Checkout) string {
 	return filepath.Join(checkout.CommonDir, "rig", "project-id")
+}
+
+func instanceFile(checkout core.Checkout) string {
+	return filepath.Join(checkout.GitDir, "rig", "instance-id")
 }
 
 // ProjectID returns the ID stored in the common git directory, so that it
 // survives a move. It is empty when the project has none yet.
 func (r *Repository) ProjectID(_ context.Context, checkout core.Checkout) (string, error) {
-	data, err := os.ReadFile(idFile(checkout))
+	return readID(projectFile(checkout))
+}
+
+// EnsureProjectID returns the project ID, creating it first when needed.
+func (r *Repository) EnsureProjectID(_ context.Context, checkout core.Checkout) (string, error) {
+	return ensureID(projectFile(checkout))
+}
+
+// InstanceID returns the ID stored in the checkout's own git directory.
+func (r *Repository) InstanceID(_ context.Context, checkout core.Checkout) (string, error) {
+	return readID(instanceFile(checkout))
+}
+
+// EnsureInstanceID returns the instance ID, creating it first when needed.
+func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout) (string, error) {
+	return ensureID(instanceFile(checkout))
+}
+
+func readID(path string) (string, error) {
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the project ID: %w", err)
+		return "", fmt.Errorf("read %s: %w", path, err)
 	}
 	return strings.TrimSpace(string(data)), nil
 }
 
-// EnsureProjectID returns the project ID, creating it first when needed.
-func (r *Repository) EnsureProjectID(ctx context.Context, checkout core.Checkout) (string, error) {
-	if id, err := r.ProjectID(ctx, checkout); err != nil || id != "" {
+func ensureID(path string) (string, error) {
+	if id, err := readID(path); err != nil || id != "" {
 		return id, err
 	}
 	raw := make([]byte, _idBytes)
 	// Read never fails, see the documentation of crypto/rand.
 	_, _ = rand.Read(raw)
-	path := idFile(checkout)
 	if err := os.MkdirAll(filepath.Dir(path), _dirPerm); err != nil {
-		return "", fmt.Errorf("store the project ID: %w", err)
+		return "", fmt.Errorf("store an ID: %w", err)
 	}
 	// Write it in full elsewhere first, then link it into place. A second rig
 	// that does the same loses, and both read the winner's ID.
-	tmp, err := os.CreateTemp(filepath.Dir(path), "project-id-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "id-*")
 	if err != nil {
-		return "", fmt.Errorf("store the project ID: %w", err)
+		return "", fmt.Errorf("store an ID: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 	_, writeErr := tmp.WriteString(hex.EncodeToString(raw) + "\n")
 	if err = errors.Join(writeErr, tmp.Chmod(_filePerm), tmp.Close()); err != nil {
-		return "", fmt.Errorf("store the project ID: %w", err)
+		return "", fmt.Errorf("store an ID: %w", err)
 	}
 	if err = os.Link(tmp.Name(), path); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("store the project ID: %w", err)
+		return "", fmt.Errorf("store an ID: %w", err)
 	}
-	return r.ProjectID(ctx, checkout)
+	return readID(path)
 }

@@ -32,6 +32,10 @@ type Runtime interface {
 	Toolchain(cfg Config) ([]Tool, error)
 	// Configure fills cfg with what it detects in dir.
 	Configure(ctx context.Context, dir string, cfg *Config) error
+	// ManagedEnv lists the variables the runtime owns, see [Resolved].
+	ManagedEnv() []string
+	// Env is what the runtime sets for an instance.
+	Env(cfg Config, instance Instance) []EnvVar
 }
 
 // ScriptRunner writes the command that runs a package script.
@@ -46,6 +50,10 @@ type Framework interface {
 	Runtimes() []string
 	// Configure fills cfg with what it detects in dir, after the runtimes did.
 	Configure(ctx context.Context, dir string, cfg *Config, scripts ScriptRunner) error
+	// ManagedEnv lists the variables the framework owns, see [Resolved].
+	ManagedEnv() []string
+	// Env is what the framework sets for an instance.
+	Env(cfg Config, instance Instance) []EnvVar
 }
 
 // Input is a pinned source a provider builds from.
@@ -95,7 +103,12 @@ type Checkout struct {
 	Root string
 	// CommonDir is the git directory all checkouts of the project share.
 	CommonDir string
+	// GitDir is the git directory of this checkout.
+	GitDir string
 }
+
+// Linked reports whether the checkout is a worktree added to another one.
+func (c Checkout) Linked() bool { return c.GitDir != c.CommonDir }
 
 // Repository finds checkouts and names projects.
 type Repository interface {
@@ -104,6 +117,10 @@ type Repository interface {
 	ProjectID(ctx context.Context, checkout Checkout) (string, error)
 	// EnsureProjectID returns the ID, creating it first when needed.
 	EnsureProjectID(ctx context.Context, checkout Checkout) (string, error)
+	// InstanceID returns the ID of the checkout, or "" when it has none yet.
+	InstanceID(ctx context.Context, checkout Checkout) (string, error)
+	// EnsureInstanceID returns the ID, creating it first when needed.
+	EnsureInstanceID(ctx context.Context, checkout Checkout) (string, error)
 }
 
 // Approval is configuration a human accepted.
@@ -123,6 +140,13 @@ type Registry interface {
 	Approve(ctx context.Context, approval Approval) error
 	// RecordEnvrc remembers an .envrc that rig wrote.
 	RecordEnvrc(ctx context.Context, projectID, hash string) error
+	// Record returns a project or instance; false when it is not known.
+	Record(ctx context.Context, id string) (Record, bool, error)
+	ProjectNames(ctx context.Context) ([]string, error)
+	UsedPorts(ctx context.Context) (map[int]bool, error)
+	// Save stores all records or none. A port or a project name that another
+	// record has is an error.
+	Save(ctx context.Context, records ...Record) error
 }
 
 // Codec reads and writes rig.toml and rig.lock.

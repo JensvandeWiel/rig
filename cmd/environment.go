@@ -22,21 +22,17 @@ func (c *cli) envCommand() *cobra.Command {
 			if shell != "" && !slices.Contains([]string{"bash", "zsh"}, shell) {
 				return &core.Error{Code: core.CodeUsage, Message: "--export takes bash or zsh"}
 			}
-			env, err := c.opts.App.Toolchain(cmd.Context(), c.opts.Dir)
+			env, err := c.opts.App.Environment(cmd.Context(), c.opts.Dir)
 			if err != nil {
 				return err
 			}
 			if noToolchain {
-				env = core.Environment{}
+				env.Toolchain = core.Environment{}
 			}
 			if shell != "" {
-				return c.print(env, envbuild.Export(env))
+				return c.print(env, envbuild.Export(c.opts.Environ, env))
 			}
-			var text strings.Builder
-			for _, dir := range env.Path {
-				text.WriteString("PATH  " + dir + "  (toolchain)\n")
-			}
-			return c.print(env, text.String())
+			return c.print(env, describe(env))
 		},
 	}
 	command.Flags().StringVar(&shell, "export", "", "print export lines for bash or zsh")
@@ -44,9 +40,24 @@ func (c *cli) envCommand() *cobra.Command {
 	return command
 }
 
+// describe lists an environment with the source of each variable.
+func describe(env core.Resolved) string {
+	var text strings.Builder
+	for _, dir := range env.Toolchain.Path {
+		text.WriteString("PATH  " + dir + "  (toolchain)\n")
+	}
+	for _, v := range env.Variables {
+		text.WriteString(v.Name + "=" + v.Value + "  (" + v.Source + ")\n")
+	}
+	if env.Mode != core.EnvProcess && len(env.Variables) > 0 {
+		text.WriteString("env.mode is " + string(env.Mode) + ": rig does not inject these variables.\n")
+	}
+	return text.String()
+}
+
 // run runs args with the project's environment.
 func (c *cli) run(cmd *cobra.Command, args []string) error {
-	env, err := c.opts.App.Toolchain(cmd.Context(), c.opts.Dir)
+	env, err := c.opts.App.Environment(cmd.Context(), c.opts.Dir)
 	if err != nil {
 		return err
 	}
