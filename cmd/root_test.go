@@ -1,0 +1,152 @@
+package cmd_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/JensvandeWiel/rig/cmd"
+	"github.com/JensvandeWiel/rig/internal/config"
+	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/execx"
+	"github.com/JensvandeWiel/rig/internal/framework"
+	"github.com/JensvandeWiel/rig/internal/git"
+	"github.com/JensvandeWiel/rig/internal/lang"
+	"github.com/JensvandeWiel/rig/internal/registry"
+)
+
+type fakeProvider struct{}
+
+func (fakeProvider) Name() string { return "nix" }
+
+func (fakeProvider) Lock(_ context.Context, tools []core.Tool, _ map[string]core.Input) (core.ProviderLock, error) {
+	return core.ProviderLock{Tools: tools}, nil
+}
+
+func (fakeProvider) Environment(context.Context, core.ProviderLock) (core.Environment, error) {
+	return core.Environment{Path: []string{"/toolchain"}}, nil
+}
+
+type fakeRunner struct{ command execx.Command }
+
+func (r *fakeRunner) Run(_ context.Context, command execx.Command) (int, error) {
+	r.command = command
+	return 7, nil
+}
+
+type session struct {
+	options cmd.Options
+	runner  *fakeRunner
+	stdout  bytes.Buffer
+	stderr  bytes.Buffer
+}
+
+// newSession sets up a Laravel project, with only Nix and the command faked.
+func newSession(t *testing.T) *session {
+	t.Helper()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "shop")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"artisan":       "",
+		"composer.json": `{"require":{"laravel/framework":"^12"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (execx.Runner{}).Output(t.Context(), root, "git", "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	s := &session{runner: &fakeRunner{}}
+	s.options = cmd.Options{
+		App: core.New(core.Deps{
+			Repository: git.New(execx.Runner{}),
+			Registry:   registry.New(filepath.Join(dir, "registry.db")),
+			Codec:      config.Codec{},
+			Provider:   fakeProvider{},
+			Frameworks: []core.Framework{framework.Laravel{}},
+			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
+			Version:    cmd.Version,
+		}),
+		Runner:      s.runner,
+		Dir:         root,
+		Environ:     []string{"PATH=/usr/bin"},
+		Interactive: func() bool { return true },
+	}
+	return s
+}
+
+// run runs rig with what the user types on standard input.
+func (s *session) run(t *testing.T, input string, args ...string) int {
+	t.Helper()
+	s.stdout.Reset()
+	s.stderr.Reset()
+	options := s.options
+	options.Stdin = strings.NewReader(input)
+	options.Stdout, options.Stderr = &s.stdout, &s.stderr
+	return cmd.Run(t.Context(), options, args)
+}
+
+func (s *session) expect(t *testing.T, want int, input string, args ...string) {
+	t.Helper()
+	if got := s.run(t, input, args...); got != want {
+		t.Fatalf("rig %v exited with %d, want %d\n%s%s", args, got, want, &s.stdout, &s.stderr)
+	}
+}
+
+func TestFromInitToExec(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.expect(t, 2, "", "exec", "--", "php")
+	s.expect(t, 0, "", "init")
+	s.expect(t, 3, "", "exec", "--", "php")
+	s.expect(t, 3, "n\n", "approve")
+	s.expect(t, 3, "", "env", "--export", "bash")
+	if s.stdout.Len() != 0 {
+		t.Errorf("exported before approval: %q", &s.stdout)
+	}
+	s.expect(t, 0, "y\n", "approve")
+	s.expect(t, 7, "", "exec", "php", "-v", "--json")
+	if got := strings.Join(s.runner.command.Args, " "); got != "php -v --json" {
+		t.Errorf("ran %q", got)
+	}
+	if got := strings.Join(s.runner.command.Env, " "); got != "PATH=/toolchain:/usr/bin" {
+		t.Errorf("environment %q", got)
+	}
+	s.expect(t, 0, "", "env", "--export", "zsh")
+	if !strings.Contains(s.stdout.String(), "export PATH='/toolchain'") {
+		t.Errorf("export %q", &s.stdout)
+	}
+	s.expect(t, 0, "", "env", "--export", "bash", "--no-toolchain")
+	if s.stdout.Len() != 0 {
+		t.Errorf("--no-toolchain exported %q", &s.stdout)
+	}
+	s.expect(t, 0, "", "direnv")
+}
+
+func TestApprovalNeedsATerminal(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.expect(t, 0, "", "init")
+	s.options.Interactive = func() bool { return false }
+	s.expect(t, 3, "y\n", "approve")
+	s.expect(t, 3, "", "exec", "php")
+}
+
+func TestUsageAndJSONErrors(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.expect(t, 2, "", "nope")
+	s.expect(t, 2, "", "init", "extra")
+	s.expect(t, 2, "", "env", "--export", "fish")
+	s.expect(t, 2, "", "env", "--json")
+	if !strings.Contains(s.stdout.String(), `"code":"not_a_project"`) {
+		t.Errorf("output %q", &s.stdout)
+	}
+}

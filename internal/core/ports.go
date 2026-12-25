@@ -1,0 +1,134 @@
+package core
+
+import (
+	"context"
+	"time"
+)
+
+// Tool is one thing a toolchain needs. It names no provider's packages.
+type Tool struct {
+	Name       string   `json:"name"`
+	Version    string   `json:"version,omitempty"`
+	Extensions []string `json:"extensions,omitempty"`
+}
+
+// ConfigSchema is what a runtime accepts in rig.toml.
+type ConfigSchema struct {
+	// Section is the name of the runtime's own table.
+	Section string
+	// Tools are the keys of [toolchain] the runtime owns.
+	Tools []string
+	// ProtectedEnv are variables env.vars may not set.
+	ProtectedEnv []string
+	// Validate checks the runtime's section and tools.
+	Validate func(Config) error
+}
+
+// Runtime is a language toolchain.
+type Runtime interface {
+	Name() string
+	Schema() ConfigSchema
+	// Toolchain lists the tools cfg needs.
+	Toolchain(cfg Config) ([]Tool, error)
+	// Configure fills cfg with what it detects in dir.
+	Configure(ctx context.Context, dir string, cfg *Config) error
+}
+
+// ScriptRunner writes the command that runs a package script.
+type ScriptRunner interface {
+	RunScript(cfg Config, script string, args ...string) string
+}
+
+// Framework is a web framework and the runtimes it needs.
+type Framework interface {
+	Name() string
+	Detect(ctx context.Context, dir string) (bool, error)
+	Runtimes() []string
+	// Configure fills cfg with what it detects in dir, after the runtimes did.
+	Configure(ctx context.Context, dir string, cfg *Config, scripts ScriptRunner) error
+}
+
+// Input is a pinned source a provider builds from.
+type Input struct {
+	Type         string `json:"type"`
+	Owner        string `json:"owner"`
+	Repo         string `json:"repo"`
+	Rev          string `json:"rev"`
+	NarHash      string `json:"narHash"`
+	LastModified int64  `json:"lastModified"`
+}
+
+// Package is the resolved form of one tool on one system.
+type Package struct {
+	Version   string `json:"version"`
+	StorePath string `json:"storePath"`
+}
+
+// ProviderLock is what one provider pins.
+type ProviderLock struct {
+	Inputs map[string]Input `json:"inputs"`
+	Tools  []Tool           `json:"tools"`
+	// Systems maps a system to the packages of each tool.
+	Systems map[string]map[string]Package `json:"systems"`
+}
+
+// Environment is what a locked toolchain adds to a process.
+type Environment struct {
+	// Path lists directories to put in front of PATH.
+	Path []string `json:"path"`
+	// Vars are other variables to set.
+	Vars map[string]string `json:"vars,omitempty"`
+}
+
+// Provider supplies toolchains.
+type Provider interface {
+	Name() string
+	// Lock pins tools. Inputs of previous are kept; without them it pins the latest.
+	Lock(ctx context.Context, tools []Tool, previous map[string]Input) (ProviderLock, error)
+	// Environment returns the environment of a lock, building it if needed.
+	Environment(ctx context.Context, lock ProviderLock) (Environment, error)
+}
+
+// Checkout is one checkout of a project.
+type Checkout struct {
+	// Root is the top directory of the checkout.
+	Root string
+	// CommonDir is the git directory all checkouts of the project share.
+	CommonDir string
+}
+
+// Repository finds checkouts and names projects.
+type Repository interface {
+	Find(ctx context.Context, dir string) (Checkout, error)
+	// ProjectID returns the ID of the project, or "" when it has none yet.
+	ProjectID(ctx context.Context, checkout Checkout) (string, error)
+	// EnsureProjectID returns the ID, creating it first when needed.
+	EnsureProjectID(ctx context.Context, checkout Checkout) (string, error)
+}
+
+// Approval is configuration a human accepted.
+type Approval struct {
+	ProjectID string
+	Hash      string
+	Config    []byte
+	Lock      []byte
+	At        time.Time
+}
+
+// Registry remembers approvals.
+type Registry interface {
+	Approved(ctx context.Context, projectID, hash string) (bool, error)
+	// Latest returns the newest approval of a project; false when there is none.
+	Latest(ctx context.Context, projectID string) (Approval, bool, error)
+	Approve(ctx context.Context, approval Approval) error
+	// RecordEnvrc remembers an .envrc that rig wrote.
+	RecordEnvrc(ctx context.Context, projectID, hash string) error
+}
+
+// Codec reads and writes rig.toml and rig.lock.
+type Codec interface {
+	DecodeConfig(data []byte) (Config, error)
+	EncodeConfig(cfg Config) ([]byte, error)
+	DecodeLock(data []byte) (Lock, error)
+	EncodeLock(lock Lock) ([]byte, error)
+}

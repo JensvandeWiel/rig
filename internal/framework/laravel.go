@@ -1,0 +1,204 @@
+// Package framework holds the web frameworks rig knows.
+package framework
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+)
+
+var _ core.Framework = Laravel{}
+
+const (
+	_defaultPostgres = "18"
+	_defaultMySQL    = "8.4"
+	_defaultValkey   = "9"
+)
+
+// Laravel is the Laravel framework.
+type Laravel struct{}
+
+// Name implements [core.Framework].
+func (Laravel) Name() string { return "laravel" }
+
+// Runtimes implements [core.Framework].
+func (Laravel) Runtimes() []string { return []string{"php", "js"} }
+
+// Detect implements [core.Framework].
+func (Laravel) Detect(_ context.Context, dir string) (bool, error) {
+	artisan, err := readOptional(dir, "artisan")
+	if err != nil || artisan == nil {
+		return false, err
+	}
+	data, err := readOptional(dir, "composer.json")
+	if err != nil || data == nil {
+		return false, err
+	}
+	var composer struct {
+		Require map[string]string `json:"require"`
+	}
+	if err = json.Unmarshal(data, &composer); err != nil {
+		return false, core.ConfigErrorf("composer.json is not valid JSON: %v", err)
+	}
+	_, ok := composer.Require["laravel/framework"]
+	return ok, nil
+}
+
+// Configure implements [core.Framework].
+func (Laravel) Configure(_ context.Context, dir string, cfg *core.Config, scripts core.ScriptRunner) error {
+	env, err := dotenv(dir)
+	if err != nil {
+		return err
+	}
+	services(cfg, env)
+	cfg.Test, err = testDatabase(dir, cfg)
+	if err != nil {
+		return err
+	}
+	cfg.Processes["web"] = "php artisan serve --no-reload --host=127.0.0.1 --port=${PORT_WEB}"
+	cfg.Processes["queue"] = "php artisan queue:listen"
+	cfg.Commands["test"] = "php artisan test"
+	cfg.Commands["fresh"] = "php artisan migrate:fresh --seed"
+	vite, err := hasScript(dir, "dev")
+	if err != nil {
+		return err
+	}
+	if vite && scripts != nil {
+		cfg.Processes["vite"] = scripts.RunScript(*cfg, "dev",
+			"--host", "127.0.0.1", "--port", "${PORT_VITE}", "--strictPort")
+	}
+	return nil
+}
+
+// services adds what the project's .env uses.
+func services(cfg *core.Config, env map[string]string) {
+	switch env["DB_CONNECTION"] {
+	case "pgsql":
+		cfg.Services[core.ServicePostgres] = core.Service{Version: _defaultPostgres}
+	case "mysql", "mariadb":
+		cfg.Services[core.ServiceMySQL] = core.Service{Version: _defaultMySQL}
+	}
+	drivers := []string{"CACHE_STORE", "CACHE_DRIVER", "QUEUE_CONNECTION", "SESSION_DRIVER", "BROADCAST_CONNECTION"}
+	if slices.ContainsFunc(drivers, func(key string) bool { return env[key] == "redis" }) {
+		cfg.Services[core.ServiceValkey] = core.Service{Version: _defaultValkey}
+		addPHPExtension(cfg, "redis")
+	}
+	if env["MAIL_MAILER"] == "smtp" {
+		cfg.Services[core.ServiceMailpit] = core.Service{}
+	}
+}
+
+func addPHPExtension(cfg *core.Config, name string) {
+	section := cfg.Sections["php"]
+	if section == nil {
+		return
+	}
+	// The PHP runtime writes this list as strings.
+	extensions, ok := section["extensions"].([]string)
+	if !ok {
+		extensions = nil
+	}
+	if !slices.Contains(extensions, name) {
+		section["extensions"] = append(extensions, name)
+	}
+}
+
+// dotenv reads .env, or .env.example when there is none. Only simple lines
+// matter here.
+func dotenv(dir string) (map[string]string, error) {
+	data, err := readOptional(dir, ".env")
+	if err == nil && data == nil {
+		data, err = readOptional(dir, ".env.example")
+	}
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]string{}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
+		if ok && !strings.HasPrefix(key, "#") {
+			values[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	if err = scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	return values, nil
+}
+
+// testDatabase reads which database phpunit.xml gives the tests.
+func testDatabase(dir string, cfg *core.Config) (core.TestDatabase, error) {
+	_, postgres := cfg.Services[core.ServicePostgres]
+	_, mysql := cfg.Services[core.ServiceMySQL]
+	data, err := readOptional(dir, "phpunit.xml")
+	if err == nil && data == nil {
+		data, err = readOptional(dir, "phpunit.xml.dist")
+	}
+	if err != nil {
+		return "", err
+	}
+	// Without a database service there is only SQLite, in memory for tests.
+	if !postgres && !mysql {
+		return core.TestSQLiteMemory, nil
+	}
+	if data == nil {
+		return core.TestService, nil
+	}
+	type variable struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:"value,attr"`
+	}
+	var phpunit struct {
+		Env    []variable `xml:"php>env"`
+		Server []variable `xml:"php>server"`
+	}
+	if err = xml.Unmarshal(data, &phpunit); err != nil {
+		return "", core.ConfigErrorf("phpunit.xml is not valid XML: %v", err)
+	}
+	values := map[string]string{}
+	for _, v := range slices.Concat(phpunit.Env, phpunit.Server) {
+		values[v.Name] = v.Value
+	}
+	if values["DB_CONNECTION"] == "sqlite" && values["DB_DATABASE"] == ":memory:" {
+		return core.TestSQLiteMemory, nil
+	}
+	return core.TestService, nil
+}
+
+func hasScript(dir, name string) (bool, error) {
+	data, err := readOptional(dir, "package.json")
+	if err != nil || data == nil {
+		return false, err
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err = json.Unmarshal(data, &pkg); err != nil {
+		return false, core.ConfigErrorf("package.json is not valid JSON: %v", err)
+	}
+	return pkg.Scripts[name] != "", nil
+}
+
+// readOptional returns nil, without an error, for a file that does not exist.
+func readOptional(dir, name string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	return data, nil
+}

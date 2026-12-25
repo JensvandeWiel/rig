@@ -6,8 +6,22 @@ and HTTPS address. Many run at once, so several coding agents can work in
 parallel on one machine. It uses Nix and no containers. It is a
 [Rotaros](https://github.com/JensvandeWiel/rig) product.
 
-**Status: design stage.** There is nothing to install yet. See
-[DESIGN.md](DESIGN.md).
+**Status: early development.** `rig` can lock a toolchain and run commands with
+it. It does not start services yet. See [DESIGN.md](DESIGN.md).
+
+## Usage
+
+In an existing Laravel project that is a git repository:
+
+```sh
+rig init            # write rig.toml and rig.lock
+rig approve         # read them, then allow them on this machine
+rig exec -- php -v  # or: rig shell
+rig direnv          # load the toolchain when you enter the folder
+```
+
+There are no releases yet. Build it with
+`nix develop --command go build -o bin/rig ./cmd/rig`.
 
 ## Development
 

@@ -1,0 +1,184 @@
+package lang
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+)
+
+var _ core.Runtime = PHP{}
+
+const (
+	_php        = "php"
+	_defaultPHP = "8.4"
+	// _seriesParts is how many parts name a PHP series.
+	_seriesParts = 2
+)
+
+// PHP is the PHP runtime.
+type PHP struct{}
+
+// Name implements [core.Runtime].
+func (PHP) Name() string { return _php }
+
+// Schema implements [core.Runtime].
+func (p PHP) Schema() core.ConfigSchema {
+	return core.ConfigSchema{
+		Section:      _php,
+		Tools:        []string{_php},
+		ProtectedEnv: []string{"PHP_INI_SCAN_DIR", "PHPRC"},
+		Validate:     p.validate,
+	}
+}
+
+// protectedINI reports whether a php.ini key belongs to rig: paths, TLS and
+// anything that loads code or runs a command.
+func protectedINI(key string) bool {
+	protected := []string{
+		"extension", "extension_dir", "zend_extension", "auto_prepend_file", "auto_append_file",
+		"open_basedir", "curl.cainfo", "openssl.cafile", "openssl.capath", "sendmail_path",
+		"disable_functions", "disable_classes", "ffi.enable", "ffi.preload", "opcache.preload",
+		"opcache.preload_user", "include_path", "error_log", "session.save_path", "sys_temp_dir",
+		"upload_tmp_dir",
+	}
+	return slices.Contains(protected, strings.ToLower(strings.TrimSpace(key)))
+}
+
+func validateINI(value any) error {
+	if value == nil {
+		return nil
+	}
+	ini, ok := value.(map[string]any)
+	if !ok {
+		return core.ConfigErrorf("php.ini must be a table")
+	}
+	for key, setting := range ini {
+		if protectedINI(key) {
+			return core.ConfigErrorf("php.ini may not set %q, it belongs to rig", key)
+		}
+		switch setting.(type) {
+		case string, bool, int, int64, float64:
+		default:
+			return core.ConfigErrorf("php.ini.%s must be a single value", key)
+		}
+	}
+	return nil
+}
+
+// Toolchain implements [core.Runtime]. The driver of the chosen database is
+// always added.
+func (PHP) Toolchain(cfg core.Config) ([]core.Tool, error) {
+	extensions, err := stringList(_php, cfg.Sections[_php], "extensions")
+	if err != nil {
+		return nil, err
+	}
+	extensions = slices.Clone(extensions)
+	if _, ok := cfg.Services[core.ServicePostgres]; ok {
+		extensions = append(extensions, "pdo_pgsql", "pgsql")
+	}
+	if _, ok := cfg.Services[core.ServiceMySQL]; ok {
+		extensions = append(extensions, "pdo_mysql", "mysqli")
+	}
+	return []core.Tool{
+		{Name: _php, Version: cfg.Toolchain[_php], Extensions: extensions},
+		{Name: "composer"},
+	}, nil
+}
+
+// Configure implements [core.Runtime].
+func (PHP) Configure(_ context.Context, dir string, cfg *core.Config) error {
+	var composer struct {
+		Require map[string]string `json:"require"`
+	}
+	if _, err := readJSON(dir, "composer.json", &composer); err != nil {
+		return err
+	}
+	cfg.Toolchain[_php] = phpSeries(composer.Require[_php])
+	// Only extensions that are not part of PHP or of the default set of
+	// nixpkgs need to be asked for, but asking again does no harm.
+	optional := []string{
+		"apcu", "bcmath", "exif", "gd", "gmp", "imagick", "imap", "intl", "ldap", "memcached",
+		"mongodb", "pcntl", "redis", "soap", "sodium", "xsl", "zip",
+	}
+	var extensions []string
+	for name := range composer.Require {
+		if extension, ok := strings.CutPrefix(name, "ext-"); ok && slices.Contains(optional, extension) {
+			extensions = append(extensions, extension)
+		}
+	}
+	slices.Sort(extensions)
+	section := core.Section{"server": "artisan"}
+	if len(extensions) > 0 {
+		section["extensions"] = extensions
+	}
+	cfg.Sections[_php] = section
+	return nil
+}
+
+func (PHP) validate(cfg core.Config) error {
+	section := cfg.Sections[_php]
+	if err := checkKeys(_php, section, "server", "extensions", "ini"); err != nil {
+		return err
+	}
+	server, err := option(_php, section, "server", "artisan", "frankenphp")
+	if err != nil {
+		return err
+	}
+	if server == "frankenphp" {
+		return core.ConfigErrorf("php.server = \"frankenphp\" is not supported yet")
+	}
+	extensions, err := stringList(_php, section, "extensions")
+	if err != nil {
+		return err
+	}
+	for _, name := range extensions {
+		if !core.ValidExtension(name) {
+			return core.ConfigErrorf("php.extensions: %q is not an extension name", name)
+		}
+	}
+	if cfg.Toolchain[_php] == "" {
+		return core.ConfigErrorf("toolchain.php is missing")
+	}
+	return validateINI(section["ini"])
+}
+
+// phpSeries picks the series for a Composer constraint such as "^8.2": the
+// default, unless the project asks for something newer.
+func phpSeries(constraint string) string {
+	lowest := firstVersion(constraint, _seriesParts)
+	if lowest != "" && minorOf(lowest) > minorOf(_defaultPHP) {
+		return lowest
+	}
+	return _defaultPHP
+}
+
+// minorOf turns "8.4" into a number that sorts like the version.
+func minorOf(series string) int {
+	const perMajor = 1000
+	major, minor, _ := strings.Cut(series, ".")
+	// Both were matched as digits by firstVersion.
+	a, _ := strconv.Atoi(major)
+	b, _ := strconv.Atoi(minor)
+	return a*perMajor + b
+}
+
+// firstVersion returns the first parts of the first version written in s, or ""
+// when s has none. With two parts, a missing minor version counts as zero.
+func firstVersion(s string, parts int) string {
+	start := strings.IndexFunc(s, func(r rune) bool { return r >= '0' && r <= '9' })
+	if start < 0 {
+		return ""
+	}
+	s = s[start:]
+	if end := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' }); end >= 0 {
+		s = s[:end]
+	}
+	fields := strings.Split(strings.Trim(s, "."), ".")
+	for len(fields) < parts {
+		fields = append(fields, "0")
+	}
+	return strings.Join(fields[:parts], ".")
+}

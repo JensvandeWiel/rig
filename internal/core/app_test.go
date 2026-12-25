@@ -1,0 +1,201 @@
+package core_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+)
+
+func TestInitWritesOnlyItsFilesAndIsRepeatable(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.replace(t, ".gitignore", "/vendor")
+
+	first, err := w.app.Init(t.Context(), w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"rig.toml", ".gitignore", "rig.lock"}; !slices.Equal(first.Written, want) {
+		t.Errorf("written %v, want %v", first.Written, want)
+	}
+	second, err := w.app.Init(t.Context(), w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Written) != 0 {
+		t.Errorf("the second run wrote %v", second.Written)
+	}
+	if got := w.read(t, ".gitignore"); got != "/vendor\nrig.local.toml\n" {
+		t.Errorf(".gitignore is %q", got)
+	}
+	if got := w.read(t, "rig.toml"); !strings.Contains(got, `name = "my-shop"`) {
+		t.Errorf("rig.toml has no name from the folder:\n%s", got)
+	}
+	entries, err := os.ReadDir(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Errorf("unexpected files: %v", entries)
+	}
+}
+
+// Nothing of an unapproved configuration is built or returned.
+func TestToolchainNeedsApproval(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+
+	_, err := w.app.Toolchain(t.Context(), w.root)
+	if core.CodeOf(err) != core.CodeApprovalNeeded {
+		t.Fatalf("got %v, want approval needed", err)
+	}
+	if _, err = w.app.Direnv(t.Context(), w.root); core.CodeOf(err) != core.CodeApprovalNeeded {
+		t.Errorf("direnv: got %v, want approval needed", err)
+	}
+	if w.provider.entered != 0 {
+		t.Fatal("the provider built an unapproved toolchain")
+	}
+
+	w.approve(t)
+	env, err := w.app.Toolchain(t.Context(), w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(env.Path, []string{"/fake/bin"}) {
+		t.Errorf("path is %v", env.Path)
+	}
+}
+
+func TestEveryChangeNeedsApprovalAgain(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(*testing.T, *world){
+		"config": func(t *testing.T, w *world) {
+			t.Helper()
+			w.replace(t, "rig.toml", w.read(t, "rig.toml")+"# changed\n")
+		},
+		"lock": func(t *testing.T, w *world) {
+			t.Helper()
+			w.replace(t, "rig.lock", strings.Replace(w.read(t, "rig.lock"), `"one"`, `"two"`, 1))
+		},
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := initialised(t)
+			w.approve(t)
+			change(t, w)
+
+			review, err := w.app.Review(t.Context(), w.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if review.Approved || !strings.Contains(review.Diff, "\n+") {
+				t.Errorf("approved=%t, diff:\n%s", review.Approved, review.Diff)
+			}
+		})
+	}
+}
+
+func TestLockKeepsPinsUntilUpdate(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	w.provider.latest = "two"
+
+	kept, err := w.app.Lock(t.Context(), w.root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Changed {
+		t.Error("lock changed without a change of settings")
+	}
+	updated, err := w.app.Lock(t.Context(), w.root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev := updated.Lock.Providers["fake"].Inputs["source"].Rev; !updated.Changed || rev != "two" {
+		t.Errorf("changed=%t, rev=%q", updated.Changed, rev)
+	}
+}
+
+func TestStaleAndTooNewLocksAreRefused(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	w.approve(t)
+	lock := w.read(t, "rig.lock")
+
+	w.replace(t, "rig.lock", strings.Replace(lock, `"0.2.0"`, `"0.10.0"`, 1))
+	if _, err := w.app.Toolchain(t.Context(), w.root); core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("newer lock: got %v", err)
+	}
+	w.replace(t, "rig.lock", lock)
+	w.replace(t, "rig.toml", strings.Replace(w.read(t, "rig.toml"), `sbcl = "2"`, `sbcl = "3"`, 1))
+	if _, err := w.app.Toolchain(t.Context(), w.root); core.CodeOf(err) != core.CodeLockStale {
+		t.Errorf("changed settings: got %v", err)
+	}
+}
+
+func TestDirenv(t *testing.T) {
+	t.Parallel()
+	const plain = "watch_file rig.toml rig.lock\neval \"$(rig env --export bash)\"\n"
+	tests := map[string]struct{ before, want string }{
+		"new file": {want: plain},
+		"appended": {before: "layout php\n", want: "layout php\n" + plain},
+		"own flake": {
+			before: "use flake\n",
+			want:   "use flake\nwatch_file rig.toml rig.lock\neval \"$(rig env --export bash --no-toolchain)\"\n",
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkDirenv(t, test.before, test.want)
+		})
+	}
+}
+
+// checkDirenv runs direnv twice on a project whose .envrc holds before.
+func checkDirenv(t *testing.T, before, want string) {
+	t.Helper()
+	w := initialised(t)
+	w.approve(t)
+	if before != "" {
+		w.replace(t, ".envrc", before)
+	}
+	for _, wantWritten := range []bool{true, false} {
+		written, err := w.app.Direnv(t.Context(), w.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if written != wantWritten {
+			t.Errorf("written=%t, want %t", written, wantWritten)
+		}
+	}
+	if got := w.read(t, ".envrc"); got != want {
+		t.Errorf(".envrc is %q, want %q", got, want)
+	}
+	if len(w.registry.envrc) == 0 {
+		t.Error("the file was not recorded as approved")
+	}
+}
+
+// A file may hold secrets, so rig keeps its mode.
+func TestRewritingKeepsTheFileMode(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	w.approve(t)
+	w.replace(t, ".envrc", "export TOKEN=x\n")
+	if _, err := w.app.Direnv(t.Context(), w.root); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(w.root, ".envrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode())
+	}
+}

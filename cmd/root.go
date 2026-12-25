@@ -1,0 +1,138 @@
+// Package cmd holds rig's cobra commands.
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/spf13/cobra"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/execx"
+)
+
+// The exit codes.
+const (
+	_exitFailure  = 1
+	_exitUsage    = 2
+	_exitApproval = 3
+)
+
+// Runner runs a command in the foreground and returns its exit code.
+type Runner interface {
+	Run(ctx context.Context, command execx.Command) (int, error)
+}
+
+// Options is what the commands work with.
+type Options struct {
+	App    *core.App
+	Runner Runner
+	// Dir is the working directory.
+	Dir string
+	// Environ is the environment of the caller.
+	Environ []string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	// Interactive reports whether a human is at the terminal.
+	Interactive func() bool
+}
+
+// exitError passes on the exit code of a command rig ran.
+type exitError int
+
+func (s exitError) Error() string { return fmt.Sprintf("the command exited with %d", int(s)) }
+
+type cli struct {
+	opts Options
+	json bool
+}
+
+// Run runs rig with args and returns the exit code.
+func Run(ctx context.Context, opts Options, args []string) int {
+	c := &cli{opts: opts}
+	ran := false
+	root := c.root(&ran)
+	root.SetArgs(args)
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return 0
+	}
+	if status, ok := errors.AsType[exitError](err); ok {
+		return int(status)
+	}
+	// What fails before a command runs is a mistake in how it was called.
+	if !ran && core.CodeOf(err) == "" {
+		err = &core.Error{Code: core.CodeUsage, Message: err.Error(), Next: "see `rig --help`"}
+	}
+	c.report(err)
+	switch core.CodeOf(err) {
+	case core.CodeUsage, core.CodeConfig, core.CodeNotProject, core.CodeLockStale:
+		return _exitUsage
+	case core.CodeApprovalNeeded:
+		return _exitApproval
+	case core.CodeProvider:
+		return _exitFailure
+	default:
+		return _exitFailure
+	}
+}
+
+// report prints an error for a human, or as JSON.
+func (c *cli) report(err error) {
+	next := ""
+	if coded, ok := errors.AsType[*core.Error](err); ok {
+		next = coded.Next
+	}
+	if c.json {
+		// Nothing is left to do when writing the error itself fails.
+		_ = json.NewEncoder(c.opts.Stdout).Encode(map[string]any{
+			"error": map[string]string{"code": string(core.CodeOf(err)), "message": err.Error(), "next": next},
+		})
+		return
+	}
+	fmt.Fprintf(c.opts.Stderr, "rig: %v\n", err)
+	if next != "" {
+		fmt.Fprintf(c.opts.Stderr, "Next: %s.\n", next)
+	}
+}
+
+func (c *cli) root(ran *bool) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "rig",
+		Short:         "Reproducible local environments for Laravel projects",
+		Version:       Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRun: func(*cobra.Command, []string) {
+			*ran = true
+		},
+	}
+	root.SetIn(c.opts.Stdin)
+	root.SetOut(c.opts.Stdout)
+	root.SetErr(c.opts.Stderr)
+	root.PersistentFlags().BoolVar(&c.json, "json", false, "print JSON")
+	root.AddCommand(
+		c.initCommand(), c.lockCommand(), c.updateCommand(), c.approveCommand(),
+		c.envCommand(), c.shellCommand(), c.execCommand(), c.direnvCommand(),
+	)
+	return root
+}
+
+// print writes value as JSON with --json, and text otherwise.
+func (c *cli) print(value any, text string) error {
+	if !c.json {
+		_, err := io.WriteString(c.opts.Stdout, text)
+		if err != nil {
+			return fmt.Errorf("write the output: %w", err)
+		}
+		return nil
+	}
+	if err := json.NewEncoder(c.opts.Stdout).Encode(value); err != nil {
+		return fmt.Errorf("write the output: %w", err)
+	}
+	return nil
+}
