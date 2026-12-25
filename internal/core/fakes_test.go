@@ -45,16 +45,13 @@ type fakeRepository struct {
 	id       string
 	instance string
 	linked   bool
-	// original is the checkout this one is a copy of, when there is one.
-	original string
-	// copies counts how often the IDs were forgotten, so that new ones differ.
+	// copied marks a checkout as a copy that still has the original's IDs.
+	copied bool
+	// copies counts the separations, so that new IDs differ.
 	copies int
 }
 
-func (r *fakeRepository) Find(_ context.Context, dir string) (core.Checkout, error) {
-	if r.original != "" && dir == r.original {
-		return core.Checkout{Root: dir, CommonDir: dir, GitDir: dir}, nil
-	}
+func (r *fakeRepository) Find(context.Context, string) (core.Checkout, error) {
 	checkout := core.Checkout{Root: r.root, CommonDir: r.root, GitDir: r.root}
 	if r.linked {
 		checkout.GitDir = r.root + "/worktree"
@@ -64,9 +61,12 @@ func (r *fakeRepository) Find(_ context.Context, dir string) (core.Checkout, err
 
 func (r *fakeRepository) ProjectID(context.Context, core.Checkout) (string, error) { return r.id, nil }
 
-func (r *fakeRepository) Forget(context.Context, core.Checkout) error {
-	r.id, r.instance, r.copies = "", "", r.copies+1
-	return nil
+func (r *fakeRepository) SeparateCopy(context.Context, core.Checkout) (bool, error) {
+	if !r.copied {
+		return false, nil
+	}
+	r.id, r.instance, r.copied, r.copies = "", "", false, r.copies+1
+	return true, nil
 }
 
 func (r *fakeRepository) EnsureProjectID(context.Context, core.Checkout) (string, error) {
@@ -74,11 +74,7 @@ func (r *fakeRepository) EnsureProjectID(context.Context, core.Checkout) (string
 	return r.id, nil
 }
 
-func (r *fakeRepository) InstanceID(_ context.Context, checkout core.Checkout) (string, error) {
-	// The original has the ID that every copy started with.
-	if r.original != "" && checkout.Root == r.original {
-		return "instance", nil
-	}
+func (r *fakeRepository) InstanceID(context.Context, core.Checkout) (string, error) {
 	return r.instance, nil
 }
 

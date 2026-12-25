@@ -131,7 +131,7 @@ func TestACopyGetsItsOwnInstance(t *testing.T) {
 	if err = os.CopyFS(copied, os.DirFS(w.root)); err != nil {
 		t.Fatal(err)
 	}
-	w.repository.original, w.repository.root = w.root, copied
+	w.repository.copied, w.repository.root = true, copied
 
 	second, err := w.app.Provision(t.Context(), copied)
 	if err != nil {
@@ -162,8 +162,6 @@ func TestAMovedCheckoutKeepsItsInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.repository.root, w.root = moved, moved
-	// Nothing is at the old place, which the fake's Find does not look at.
-	w.repository.original = ""
 	second, err := w.app.Provision(t.Context(), moved)
 	if err != nil || second.ID != first.ID || second.Ports["PORT_WEB"] != first.Ports["PORT_WEB"] {
 		t.Errorf("%+v %v", second, err)
@@ -227,6 +225,11 @@ func TestEnvFileMarkers(t *testing.T) {
 	const unbalanced = "A=1\n# rig:begin\nB=2\n"
 	written := core.WriteEnvBlock(unbalanced, variables)
 	if got := core.RestoreEnvFile(written); got != unbalanced {
+		t.Errorf("restored %q", got)
+	}
+	// Lines below a stray marker are brought back too.
+	const stray = "# rig:begin\nDB_HOST=mine\n"
+	if got := core.RestoreEnvFile(core.WriteEnvBlock(stray, variables)); got != stray {
 		t.Errorf("restored %q", got)
 	}
 	// An editor may save the file with other line endings.

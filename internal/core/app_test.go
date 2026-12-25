@@ -262,7 +262,7 @@ func TestWritesDoNotLeaveTheProject(t *testing.T) {
 		},
 	}
 	for name, command := range commands {
-		for _, place := range []string{"outside", "git directory", "nowhere"} {
+		for _, place := range []string{"outside", "git directory", "another file", "nowhere"} {
 			t.Run(name+" "+place, func(t *testing.T) {
 				t.Parallel()
 				checkLinkOut(t, name, place, command)
@@ -284,6 +284,9 @@ func checkLinkOut(t *testing.T, name, place string, command func(*testing.T, *wo
 			t.Fatal(err)
 		}
 	}
+	if place == "another file" {
+		target = filepath.Join(w.root, ".env")
+	}
 	if place != "nowhere" {
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -303,23 +306,6 @@ func checkLinkOut(t *testing.T, name, place string, command func(*testing.T, *wo
 	}
 	if err != nil || string(data) != content {
 		t.Errorf("the target holds %q, %v", data, err)
-	}
-}
-
-func TestALinkInsideTheProjectStays(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.replace(t, "ignored", "/vendor\n")
-	link(t, "ignored", filepath.Join(w.root, ".gitignore"))
-	if _, err := w.app.Init(t.Context(), w.root); err != nil {
-		t.Fatal(err)
-	}
-	if got := w.read(t, "ignored"); got != "/vendor\nrig.local.toml\n" {
-		t.Errorf("the target holds %q", got)
-	}
-	info, err := os.Lstat(filepath.Join(w.root, ".gitignore"))
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("no longer a link: %v %v", info, err)
 	}
 }
 

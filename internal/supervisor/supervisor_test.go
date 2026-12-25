@@ -315,6 +315,26 @@ func TestAProcessMayShareItsNameWithAFile(t *testing.T) {
 	w.supervisor.Unfollow(core.ProcessKey{Instance: "i", Name: "laravel"})
 }
 
+func TestUnfollowKeepsTheLastLines(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	// The interval is too long for a tick to read anything.
+	slow := supervisor.New(supervisor.Options{
+		Processes: execx.Runner{}, Store: w.store, Logs: w.logs,
+		Logger: slog.New(slog.DiscardHandler), TailInterval: time.Hour,
+	})
+	t.Cleanup(slow.Close)
+	path := filepath.Join(w.dir, "laravel.log")
+	slow.Follow(t.Context(), "i", core.LogSource{Name: "laravel", Path: path})
+	if err := os.WriteFile(path, []byte("last\nunfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	slow.Unfollow(core.ProcessKey{Instance: "i", Name: "laravel"})
+	if got := w.text(t, "laravel"); !slices.Equal(got, []string{"file last", "file unfinished"}) {
+		t.Errorf("log %q", got)
+	}
+}
+
 // What Reap may kill when the leader is gone, or is not the one rig started.
 func TestReapKillsOnlyWhatRigStarted(t *testing.T) {
 	t.Parallel()

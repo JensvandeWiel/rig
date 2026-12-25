@@ -78,7 +78,8 @@ func (a *App) keepUnapproved(project *Project, old Lock) (LockResult, error) {
 		return LockResult{}, &Error{
 			Code:    CodeApprovalNeeded,
 			Message: LockFile + " is out of date and pins sources nobody approved on this machine",
-			Next:    "run `rig update` to pin the latest ones",
+			Next: "run `rig update` to pin the latest ones. To keep them, undo the change to " +
+				ConfigFile + ", run `rig approve`, and make it again",
 		}
 	}
 	return LockResult{Lock: old}, nil

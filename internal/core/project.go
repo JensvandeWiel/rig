@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // The files of a project that rig reads and writes.
@@ -136,9 +135,9 @@ func (a *App) adapters(name string) (Framework, []Runtime, error) {
 	return framework, runtimes, nil
 }
 
-// projectPath returns the file that name in the checkout stands for. The
-// repository decides where its links lead, so a link may not lead out of the
-// checkout or into its git directory.
+// projectPath returns the path of a file of the checkout that rig reads and
+// writes. It may not be a link: the repository decides where its links lead, and
+// one could point a write at any file of the user.
 func projectPath(root, name string) (string, error) {
 	path := filepath.Join(root, name)
 	info, err := os.Lstat(path)
@@ -148,34 +147,10 @@ func projectPath(root, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("look at %s: %w", path, err)
 	}
-	if info.Mode()&fs.ModeSymlink == 0 {
-		return path, nil
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return "", &Error{Code: CodeConfig, Message: name + " is a link", Next: "replace it with a file"}
 	}
-	refused := &Error{
-		Code:    CodeConfig,
-		Message: name + " is a link to a place outside the project's files",
-		Next:    "replace it with a file",
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", refused
-	}
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", path, err)
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", root, err)
-	}
-	inside, err := filepath.Rel(resolvedRoot, resolved)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", path, err)
-	}
-	first, _, _ := strings.Cut(inside, string(filepath.Separator))
-	if !filepath.IsLocal(inside) || strings.EqualFold(first, ".git") {
-		return "", refused
-	}
-	return resolved, nil
+	return path, nil
 }
 
 // readProject reads a file of the checkout. It returns nil, without an error,
@@ -196,8 +171,7 @@ func readProject(root, name string) ([]byte, error) {
 }
 
 // writeFile replaces a project file in one step, so that an interrupted command
-// leaves the old or the new content. An existing file keeps its mode, and a
-// link to a file of the project stays a link.
+// leaves the old or the new content. An existing file keeps its mode.
 func writeFile(root, name string, data []byte) error {
 	path, err := projectPath(root, name)
 	if err != nil {

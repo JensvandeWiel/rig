@@ -90,32 +90,64 @@ func TestAWorktreeHasItsOwnInstanceID(t *testing.T) {
 	}
 }
 
-func TestForgetRemovesBothIDs(t *testing.T) {
+// A copy has the IDs of its original. A moved checkout does too, but there is
+// no original left.
+func TestSeparateCopy(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "shop")
 	runner := execx.Runner{}
-	if _, err := runner.Output(t.Context(), dir, "git", "init", "-q"); err != nil {
+	if _, err := runner.Output(t.Context(), "", "git", "init", "-q", dir); err != nil {
 		t.Fatal(err)
 	}
 	repository := git.New(runner)
+	original := find(t, repository, dir)
+	// Approving gives a project its ID, long before anything is provisioned.
+	first, err := repository.EnsureProjectID(t.Context(), original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := dir + "-copy"
+	if err = os.CopyFS(copied, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	separate(t, repository, original, false)
+	separate(t, repository, find(t, repository, copied), true)
+	separate(t, repository, find(t, repository, copied), false)
+	if id, idErr := repository.ProjectID(t.Context(), find(t, repository, copied)); idErr != nil || id != "" {
+		t.Errorf("the copy kept %q, %v", id, idErr)
+	}
+
+	// The same directory by another path is not a copy.
+	link := dir + "-link"
+	if err = os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	other := core.Checkout{Root: link, CommonDir: filepath.Join(link, ".git"), GitDir: filepath.Join(link, ".git")}
+	separate(t, repository, other, false)
+
+	moved := dir + "-moved"
+	if err = os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	separate(t, repository, find(t, repository, moved), false)
+	if id, idErr := repository.ProjectID(t.Context(), find(t, repository, moved)); idErr != nil || id != first {
+		t.Errorf("the moved checkout has %q, want %q, %v", id, first, idErr)
+	}
+}
+
+func find(t *testing.T, repository *git.Repository, dir string) core.Checkout {
+	t.Helper()
 	checkout, err := repository.Find(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, projectErr := repository.EnsureProjectID(t.Context(), checkout)
-	instance, instanceErr := repository.EnsureInstanceID(t.Context(), checkout)
-	if projectErr != nil || instanceErr != nil {
-		t.Fatal(projectErr, instanceErr)
-	}
-	// Twice, as after an interrupted run.
-	for range 2 {
-		if err = repository.Forget(t.Context(), checkout); err != nil {
-			t.Fatal(err)
-		}
-	}
-	newProject, projectErr := repository.EnsureProjectID(t.Context(), checkout)
-	newInstance, instanceErr := repository.EnsureInstanceID(t.Context(), checkout)
-	if projectErr != nil || instanceErr != nil || newProject == project || newInstance == instance {
-		t.Errorf("%q %q %v %v", newProject, newInstance, projectErr, instanceErr)
+	return checkout
+}
+
+func separate(t *testing.T, repository *git.Repository, checkout core.Checkout, want bool) {
+	t.Helper()
+	got, err := repository.SeparateCopy(t.Context(), checkout)
+	if err != nil || got != want {
+		t.Errorf("%s: separated=%t, want %t, %v", checkout.Root, got, want, err)
 	}
 }

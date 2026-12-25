@@ -5,7 +5,9 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,6 +113,10 @@ func TestMkToolchainGivesTheLockedPackages(t *testing.T) {
 	repo, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The NixOS VM gets the compiled test and its data, not the repository.
+	if _, err = os.Stat(filepath.Join(repo, "go.mod")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("not run from the repository")
 	}
 	lockFile := filepath.Join(repo, "e2e", "testdata", "shop", "rig.lock")
 	data, err := os.ReadFile(lockFile)

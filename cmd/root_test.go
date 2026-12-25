@@ -105,6 +105,12 @@ func TestFromInitToExec(t *testing.T) {
 	s := newSession(t)
 	s.expect(t, 2, "", "exec", "--", "php")
 	s.expect(t, 0, "", "init")
+	for _, command := range []string{"init", "lock"} {
+		s.expect(t, 0, "", command)
+		if !strings.Contains(s.stdout.String(), "rig approve") {
+			t.Errorf("%s does not say what is left: %q", command, &s.stdout)
+		}
+	}
 	s.expect(t, 3, "", "exec", "--", "php")
 	s.expect(t, 3, "n\n", "approve")
 	s.expect(t, 3, "", "env", "--export", "bash")

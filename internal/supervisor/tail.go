@@ -35,9 +35,11 @@ func (s *Supervisor) tail(ctx context.Context, key core.ProcessKey, path string,
 	defer ticker.Stop()
 	failed := false
 	for {
+		last := false
 		select {
 		case <-ctx.Done():
-			return
+			// What was written since the last tick is still wanted.
+			last = true
 		case <-ticker.C:
 		}
 		err := readFrom(path, &from, out)
@@ -46,6 +48,10 @@ func (s *Supervisor) tail(ctx context.Context, key core.ProcessKey, path string,
 			s.opts.Logger.WarnContext(ctx, "cannot follow a log", "path", path, "error", err)
 		}
 		failed = err != nil
+		if last {
+			out.flush()
+			return
+		}
 	}
 }
 

@@ -42,22 +42,30 @@ func RestoreEnvFile(content string) string {
 		switch marker := strings.TrimSuffix(line, "\r"); {
 		case marker == _blockBegin:
 			if begin >= 0 {
-				out = append(out, lines[begin:i]...)
+				out = appendRestored(out, lines[begin:i])
 			}
 			begin = i
 		case marker == _blockEnd && begin >= 0:
 			begin = -1
 		case begin < 0:
-			out = append(out, strings.TrimPrefix(line, _wasPrefix))
+			out = appendRestored(out, []string{line})
 		}
 	}
 	if begin >= 0 {
-		out = append(out, lines[begin:]...)
+		out = appendRestored(out, lines[begin:])
 	}
 	if len(out) == 0 {
 		return ""
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// appendRestored adds lines, with those that rig commented out brought back.
+func appendRestored(out, lines []string) []string {
+	for _, line := range lines {
+		out = append(out, strings.TrimPrefix(line, _wasPrefix))
+	}
+	return out
 }
 
 // dotenvQuote quotes a value so that it is taken as written.

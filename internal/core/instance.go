@@ -183,39 +183,14 @@ func (a *App) Provision(ctx context.Context, dir string) (Instance, error) {
 }
 
 // separateCopy gives a copy of a checkout that still exists IDs of its own, so
-// that the two share no database, port or password. A checkout that was moved
-// keeps its IDs.
+// that the two share no database, port or password.
 func (a *App) separateCopy(ctx context.Context, p *Project) error {
-	id, err := a.deps.Repository.InstanceID(ctx, p.Checkout)
+	copied, err := a.deps.Repository.SeparateCopy(ctx, p.Checkout)
 	if err != nil {
-		return fmt.Errorf("read the instance ID: %w", err)
+		return fmt.Errorf("tell a copy from its original: %w", err)
 	}
-	if id == "" {
+	if !copied {
 		return nil
-	}
-	record, found, err := a.deps.Registry.Record(ctx, id)
-	if err != nil {
-		return fmt.Errorf("read the registry: %w", err)
-	}
-	if !found || record.Root == p.Checkout.Root {
-		return nil
-	}
-	original, err := a.deps.Repository.Find(ctx, record.Root)
-	if CodeOf(err) == CodeNotProject || (err == nil && original.Root != record.Root) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("look for the original checkout: %w", err)
-	}
-	theirs, err := a.deps.Repository.InstanceID(ctx, original)
-	if err != nil {
-		return fmt.Errorf("read the instance ID: %w", err)
-	}
-	if theirs != id {
-		return nil
-	}
-	if err = a.deps.Repository.Forget(ctx, p.Checkout); err != nil {
-		return fmt.Errorf("separate the copy: %w", err)
 	}
 	// What is about to be approved for the copy was just found approved.
 	return a.Approve(ctx, Review{project: p})

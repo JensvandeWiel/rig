@@ -23,7 +23,7 @@ func (c *cli) initCommand() *cobra.Command {
 				return err
 			}
 			if len(result.Written) == 0 {
-				return c.print(result, "Nothing to do.\n")
+				return c.unchanged(cmd, result, "Nothing to do")
 			}
 			return c.print(result, "Wrote "+strings.Join(result.Written, ", ")+".\n"+_approveNext)
 		},
@@ -49,11 +49,23 @@ func (c *cli) pinCommand(name, short string, update bool) *cobra.Command {
 				return err
 			}
 			if !result.Changed {
-				return c.print(result, "rig.lock is up to date.\n")
+				return c.unchanged(cmd, result, "rig.lock is up to date")
 			}
 			return c.print(result, "Wrote rig.lock.\n"+_approveNext)
 		},
 	}
+}
+
+// unchanged reports that nothing was written, and what a person still has to do.
+func (c *cli) unchanged(cmd *cobra.Command, result any, said string) error {
+	review, err := c.opts.App.Review(cmd.Context(), c.opts.Dir)
+	if err != nil {
+		return err
+	}
+	if review.Approved {
+		return c.print(result, said+".\n")
+	}
+	return c.print(result, said+", and not approved yet.\n"+_approveNext)
 }
 
 func (c *cli) approveCommand() *cobra.Command {

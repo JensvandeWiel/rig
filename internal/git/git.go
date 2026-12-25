@@ -55,9 +55,11 @@ func (r *Repository) Find(ctx context.Context, dir string) (core.Checkout, error
 	return core.Checkout{Root: lines[0], CommonDir: lines[1], GitDir: lines[2]}, nil
 }
 
-func projectFile(checkout core.Checkout) string {
-	return filepath.Join(checkout.CommonDir, "rig", "project-id")
-}
+func idFile(commonDir string) string { return filepath.Join(commonDir, "rig", "project-id") }
+
+func homeFile(commonDir string) string { return filepath.Join(commonDir, "rig", "home") }
+
+func projectFile(checkout core.Checkout) string { return idFile(checkout.CommonDir) }
 
 func instanceFile(checkout core.Checkout) string {
 	return filepath.Join(checkout.GitDir, "rig", "instance-id")
@@ -71,7 +73,15 @@ func (r *Repository) ProjectID(_ context.Context, checkout core.Checkout) (strin
 
 // EnsureProjectID returns the project ID, creating it first when needed.
 func (r *Repository) EnsureProjectID(_ context.Context, checkout core.Checkout) (string, error) {
-	return ensureID(projectFile(checkout))
+	id, err := ensureID(projectFile(checkout))
+	if err != nil {
+		return "", err
+	}
+	noted, err := readID(homeFile(checkout.CommonDir))
+	if err == nil && noted == "" {
+		err = noteHome(checkout)
+	}
+	return id, err
 }
 
 // InstanceID returns the ID stored in the checkout's own git directory.
@@ -84,12 +94,59 @@ func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout)
 	return ensureID(instanceFile(checkout))
 }
 
-// Forget removes both IDs from the checkout.
-func (r *Repository) Forget(_ context.Context, checkout core.Checkout) error {
-	for _, path := range []string{projectFile(checkout), instanceFile(checkout)} {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove an ID: %w", err)
+// SeparateCopy removes the IDs from a checkout that was copied with them. Next
+// to the IDs rig notes where they are: when another place still holds the same
+// project ID, this one is a copy, and when none does, this one was moved.
+func (r *Repository) SeparateCopy(_ context.Context, checkout core.Checkout) (bool, error) {
+	noted, err := readID(homeFile(checkout.CommonDir))
+	if err != nil || noted == checkout.CommonDir {
+		return false, err
+	}
+	copied := false
+	if noted != "" {
+		copied, err = sharesID(noted, checkout.CommonDir)
+		if err != nil {
+			return false, err
 		}
+	}
+	if copied {
+		for _, path := range []string{projectFile(checkout), instanceFile(checkout)} {
+			if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("remove an ID: %w", err)
+			}
+		}
+	}
+	return copied, noteHome(checkout)
+}
+
+// sharesID reports whether the git directory at other is another one than that
+// at this, with the same project ID.
+func sharesID(other, this string) (bool, error) {
+	theirs, err := readID(idFile(other))
+	if err != nil || theirs == "" {
+		return false, err
+	}
+	ours, err := readID(idFile(this))
+	if err != nil || ours != theirs {
+		return false, err
+	}
+	their, theirErr := os.Stat(idFile(other))
+	our, ourErr := os.Stat(idFile(this))
+	if err = errors.Join(theirErr, ourErr); err != nil {
+		return false, fmt.Errorf("compare two checkouts: %w", err)
+	}
+	// One directory may be reached by two paths.
+	return !os.SameFile(their, our), nil
+}
+
+// noteHome records where the IDs of the project are.
+func noteHome(checkout core.Checkout) error {
+	path := homeFile(checkout.CommonDir)
+	if err := os.MkdirAll(filepath.Dir(path), _dirPerm); err != nil {
+		return fmt.Errorf("note where the IDs are: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(checkout.CommonDir+"\n"), _filePerm); err != nil {
+		return fmt.Errorf("note where the IDs are: %w", err)
 	}
 	return nil
 }
