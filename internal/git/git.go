@@ -53,7 +53,65 @@ func (r *Repository) Find(ctx context.Context, dir string) (core.Checkout, error
 	if len(lines) != parts {
 		return core.Checkout{}, fmt.Errorf("unexpected output of git rev-parse: %q", out)
 	}
-	return core.Checkout{Root: lines[0], CommonDir: lines[1], GitDir: lines[2]}, nil
+	checkout := core.Checkout{Root: lines[0], CommonDir: lines[1], GitDir: lines[2]}
+	if err = belongs(dir, checkout); err != nil {
+		return core.Checkout{}, err
+	}
+	return checkout, nil
+}
+
+// belongs rejects a checkout that git's configuration or a ".git" file points
+// elsewhere: rig writes in its root and keeps the project's identity in its git
+// directory.
+func belongs(dir string, checkout core.Checkout) error {
+	refuse := func(message string) error {
+		return &core.Error{Code: core.CodeNotProject, Message: message, Next: "see `git rev-parse --show-toplevel`"}
+	}
+	if !within(dir, checkout.Root) {
+		return refuse(dir + " is not in the checkout git names for it, " + checkout.Root)
+	}
+	own := filepath.Join(checkout.Root, ".git")
+	if sameFile(own, checkout.GitDir) {
+		return nil
+	}
+	back, err := readID(filepath.Join(checkout.GitDir, "gitdir"))
+	if err != nil {
+		return err
+	}
+	switch {
+	// A worktree's git directory names the worktree.
+	case back != "" && !sameFile(back, own):
+		return refuse(checkout.GitDir + " is the git directory of another worktree; `git worktree repair` if it moved")
+	// A submodule's and a separate one are not some other checkout's ".git".
+	case back == "" && filepath.Base(checkout.GitDir) == ".git":
+		return refuse(checkout.GitDir + " is the git directory of another checkout")
+	}
+	return nil
+}
+
+// within reports whether dir is root or below it, whatever links and letter
+// case the two are written with.
+func within(dir, root string) bool {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if sameFile(resolved, root) {
+			return true
+		}
+		parent := filepath.Dir(resolved)
+		if parent == resolved {
+			return false
+		}
+		resolved = parent
+	}
+}
+
+func sameFile(a, b string) bool {
+	first, firstErr := os.Stat(a)
+	second, secondErr := os.Stat(b)
+	return firstErr == nil && secondErr == nil && os.SameFile(first, second)
 }
 
 func idFile(commonDir string) string { return filepath.Join(commonDir, "rig", "project-id") }

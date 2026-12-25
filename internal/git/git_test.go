@@ -159,6 +159,46 @@ func TestACopyInPlaceOfTheOriginal(t *testing.T) {
 	separate(t, repository, find(t, repository, aside), false)
 }
 
+// Neither git's configuration nor a ".git" file may send rig elsewhere.
+func TestACheckoutThatPointsElsewhere(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	runner := execx.Runner{}
+	for _, name := range []string{"victim", "redirected"} {
+		if _, err := runner.Output(t.Context(), parent, "git", "init", "-q", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside, borrowed := filepath.Join(parent, "outside"), filepath.Join(parent, "borrowed")
+	for _, dir := range []string{outside, borrowed} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	redirected := filepath.Join(parent, "redirected")
+	if _, err := runner.Output(t.Context(), redirected, "git", "config", "core.worktree", outside); err != nil {
+		t.Fatal(err)
+	}
+	link := []byte("gitdir: " + filepath.Join(parent, "victim", ".git") + "\n")
+	if err := os.WriteFile(filepath.Join(borrowed, ".git"), link, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{redirected, borrowed} {
+		_, err := git.New(runner).Find(t.Context(), dir)
+		if core.CodeOf(err) != core.CodeNotProject {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	// A git directory of its own, kept elsewhere, is fine.
+	separate, store := filepath.Join(parent, "separate"), filepath.Join(parent, "store")
+	if _, err := runner.Output(
+		t.Context(), parent, "git", "init", "-q", "--separate-git-dir="+store, separate,
+	); err != nil {
+		t.Fatal(err)
+	}
+	find(t, git.New(runner), separate)
+}
+
 // rig once noted only the path, which says nothing about a checkout still there.
 func TestANoteOfThePathAlone(t *testing.T) {
 	t.Parallel()

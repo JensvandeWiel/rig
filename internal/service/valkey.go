@@ -81,6 +81,13 @@ func (Valkey) Prepare(
 	for _, s := range user {
 		config.WriteString(s.name + " " + s.value + "\n")
 	}
+	// The password is in the application's environment. It may not reconfigure
+	// the server: open it to the network, drop the password or load code.
+	for _, command := range []string{
+		"ACL", "CONFIG", "DEBUG", "MIGRATE", "MODULE", "REPLICAOF", "SHUTDOWN", "SLAVEOF",
+	} {
+		config.WriteString("rename-command " + command + ` ""` + "\n")
+	}
 	config.WriteString("bind " + _host + "\nport " + number + "\nprotected-mode yes\ndaemonize no\n" +
 		"requirepass " + password + "\ndir " + valkeyQuote(server.Dir) + "\n")
 	path := filepath.Join(server.Dir, "valkey.conf")

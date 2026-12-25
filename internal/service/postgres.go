@@ -196,6 +196,9 @@ func (p Postgres) Provision(ctx context.Context, server core.ServiceInstance, in
 	}
 	// Copies of the database keep this.
 	err = session(ctx, address(instance.Database()), func(c *pgx.Conn) error {
+		if readErr := letReaderRead(ctx, c, instance.Database()); readErr != nil {
+			return readErr
+		}
 		return keepLargeObjectsFromReaders(ctx, c)
 	})
 	if err != nil {
@@ -271,7 +274,10 @@ func createRolesAndDatabases(ctx context.Context, c *pgx.Conn, instance core.Ins
 		}
 	}
 	if err := exec(ctx, c,
-		"GRANT pg_read_all_data TO "+identifier(core.RoleRead),
+		// It would read the password verifiers and every large object too.
+		"REVOKE pg_read_all_data FROM "+identifier(core.RoleRead),
+		// What the role set for itself, such as a library it cannot load, goes.
+		"ALTER ROLE "+identifier(core.RoleRead)+" RESET ALL",
 		"ALTER ROLE "+identifier(core.RoleRead)+" SET default_transaction_read_only = on",
 		"REVOKE CONNECT ON DATABASE "+identifier(_maintenance)+" FROM PUBLIC",
 		"REVOKE CONNECT ON DATABASE "+identifier(_template)+" FROM PUBLIC",
@@ -342,6 +348,22 @@ func ensureRole(ctx context.Context, c *pgx.Conn, instance core.Instance, r role
 		return fmt.Errorf("set up the role %s: %w", r.name, err)
 	}
 	return nil
+}
+
+// letReaderRead gives the read role the tables of the development database:
+// those there now, and those the dev role makes later, in whatever schema.
+func letReaderRead(ctx context.Context, c *pgx.Conn, database string) error {
+	read := identifier(core.RoleRead)
+	later := "ALTER DEFAULT PRIVILEGES FOR ROLE " + identifier(core.RoleDev) + " GRANT "
+	return exec(ctx, c,
+		"ALTER ROLE "+read+" IN DATABASE "+identifier(database)+" RESET ALL",
+		"GRANT USAGE ON SCHEMA public TO "+read,
+		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO "+read,
+		"GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO "+read,
+		later+"SELECT ON TABLES TO "+read,
+		later+"SELECT ON SEQUENCES TO "+read,
+		later+"USAGE ON SCHEMAS TO "+read,
+	)
 }
 
 // keepLargeObjectsFromReaders leaves creating large objects, which needs no

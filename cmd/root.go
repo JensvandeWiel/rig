@@ -62,6 +62,8 @@ func Run(ctx context.Context, opts Options, args []string) int {
 	if !ran && core.CodeOf(err) == "" {
 		err = &core.Error{Code: core.CodeUsage, Message: err.Error(), Next: "see `rig --help`"}
 	}
+	// Cobra may fail before it has read the flag.
+	c.json = c.json || !ran && asksForJSON(args)
 	c.report(err)
 	switch core.CodeOf(err) {
 	case core.CodeUsage, core.CodeConfig, core.CodeNotProject, core.CodeLockStale:
@@ -73,6 +75,19 @@ func Run(ctx context.Context, opts Options, args []string) int {
 	default:
 		return _exitFailure
 	}
+}
+
+// asksForJSON reports whether --json is among rig's own arguments.
+func asksForJSON(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "--json":
+			return true
+		case "--":
+			return false
+		}
+	}
+	return false
 }
 
 // report prints an error for a human, or as JSON.

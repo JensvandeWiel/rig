@@ -214,3 +214,15 @@ func TestStatusAndLogs(t *testing.T) {
 	s.expect(t, 2, "", "logs", "--json", "--follow")
 	s.expect(t, 2, "", "logs", "-n", "-1")
 }
+
+// An error is JSON when asked for, also one about how rig was called.
+func TestJSONForAWrongCall(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	for _, args := range [][]string{{"nope", "--json"}, {"--badflag", "--json"}, {"--json", "nope"}} {
+		s.expect(t, 2, "", args...)
+		if !strings.HasPrefix(s.stdout.String(), `{"error":`) {
+			t.Errorf("%v printed %q", args, &s.stdout)
+		}
+	}
+}

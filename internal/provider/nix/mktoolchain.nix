@@ -3,8 +3,20 @@
 { lockFile, system }:
 let
   nix = (builtins.fromJSON (builtins.readFile lockFile)).providers.nix;
+  # The same checks rig makes before it puts a lock into Nix code.
+  input =
+    let
+      i = nix.inputs.nixpkgs;
+      is = pattern: value: builtins.match pattern value != null;
+    in
+    assert i.type == "github";
+    assert is "[A-Za-z0-9._-]+" i.owner;
+    assert is "[A-Za-z0-9._-]+" i.repo;
+    assert is "[0-9a-f]{40}" i.rev;
+    assert is "sha256-[A-Za-z0-9+/]+=*" i.narHash;
+    i;
   nixpkgs = builtins.fetchTree {
-    inherit (nix.inputs.nixpkgs)
+    inherit (input)
       type
       owner
       repo

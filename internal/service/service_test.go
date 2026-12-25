@@ -84,7 +84,10 @@ func TestConfigurationEndsWithWhatRigDecides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"appendonly yes\nmaxmemory 256mb\nbind 127.0.0.1\nport 20001\n", "requirepass v\n"} {
+	for _, want := range []string{
+		"appendonly yes\nmaxmemory 256mb\nrename-command ", "rename-command CONFIG \"\"\n",
+		"bind 127.0.0.1\nport 20001\n", "requirepass v\n",
+	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("lacks %q:\n%s", want, data)
 		}

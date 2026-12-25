@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"log/slog"
@@ -211,6 +212,7 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 	}
 
 	closedToDevelopment(t, instance, test, test+"_test_1")
+	readerOnlyReads(t, s, driver, server, instance)
 
 	// A database the test role made before rig did is taken back.
 	later := instance
@@ -235,6 +237,44 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 	s.stop(t, instance, core.ServicePostgres)
 }
 
+// readerOnlyReads checks what the read role sees, and that what it did to its
+// own settings does not last.
+func readerOnlyReads(
+	t *testing.T, s *servers, driver core.ServiceDriver, server core.ServiceInstance, instance core.Instance,
+) {
+	t.Helper()
+	dev := instance.Database()
+	_, err := query(t, instance, core.RoleDev, dev, "CREATE SCHEMA app",
+		"CREATE TABLE app.later (id serial)", "SELECT 1::text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = query(t, instance, core.RoleRead, dev, "SELECT count(*)::text FROM app.later"); err != nil {
+		t.Errorf("read cannot read a new schema: %v", err)
+	}
+	for _, secret := range []string{
+		"SELECT rolpassword FROM pg_authid LIMIT 1", "SELECT count(*)::text FROM pg_largeobject",
+	} {
+		if _, err = query(t, instance, core.RoleRead, dev, secret); err == nil {
+			t.Errorf("read may run %q", secret)
+		}
+	}
+	_, err = query(t, instance, core.RoleRead, dev,
+		"SET default_transaction_read_only = off",
+		"ALTER ROLE rig_read SET default_transaction_read_only = off", "SELECT 1::text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = driver.Provision(t.Context(), server, instance); err != nil {
+		entries, _ := s.logs.Read(instance.ID, nil, 0, 0)
+		t.Fatalf("%v\n%v", err, entries)
+	}
+	got, err := query(t, instance, core.RoleRead, dev, "SHOW default_transaction_read_only")
+	if err != nil || got != "on" {
+		t.Errorf("read-only is %q after provisioning again, %v", got, err)
+	}
+}
+
 // closedToDevelopment checks the test database and one that parallel tests make.
 func closedToDevelopment(t *testing.T, instance core.Instance, test, parallel string) {
 	t.Helper()
@@ -252,6 +292,33 @@ func closedToDevelopment(t *testing.T, instance core.Instance, test, parallel st
 			t.Errorf("test cannot connect to %s: %v", database, err)
 		}
 	}
+}
+
+// valkeyCommand logs in, sends one command and returns the first line of the
+// answer to it.
+func valkeyCommand(t *testing.T, port int, password, command string) string {
+	t.Helper()
+	var dialer net.Dialer
+	connection, err := dialer.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fmt.Fprintf(connection, "AUTH %s\r\n%s\r\n", password, command); err != nil {
+		t.Fatal(err)
+	}
+	replies := bufio.NewReader(connection)
+	if _, err = replies.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := replies.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply
 }
 
 // noPasswordInLogs looks through what the server wrote, with statement logging on.
@@ -293,6 +360,12 @@ func TestValkeyAsksForItsPassword(t *testing.T) {
 	defer cancel()
 	if err := (service.Valkey{}).Provision(ctx, server, wrong); err == nil {
 		t.Error("a wrong password was accepted")
+	}
+	for _, command := range []string{"CONFIG SET bind 0.0.0.0", "ACL LIST", "SHUTDOWN NOSAVE"} {
+		reply := valkeyCommand(t, instance.Ports["valkey"], "secret", command)
+		if !strings.HasPrefix(reply, "-ERR unknown command") {
+			t.Errorf("%s answered %q", command, reply)
+		}
 	}
 	s.stop(t, instance, core.ServiceValkey)
 }
