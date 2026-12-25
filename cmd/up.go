@@ -64,7 +64,7 @@ func (c *cli) downCommand() *cobra.Command {
 			}
 			text := "Stopped.\n"
 			if !stopped {
-				text = "Nothing was running.\n"
+				text = "Nothing of this checkout is running.\n"
 			}
 			return c.print(map[string]bool{"stopped": stopped}, text)
 		},

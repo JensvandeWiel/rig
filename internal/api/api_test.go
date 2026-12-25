@@ -452,6 +452,37 @@ func TestStoppingHangsUpOnASlowReader(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 }
 
+func TestADaemonEndsWhenItsStateIsRemoved(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	done := make(chan error, 1)
+	processes := supervisor.New(supervisor.Options{
+		Processes: execx.Runner{}, Store: w.registry, Logs: w.logs, Logger: slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		done <- api.Serve(ctx, api.ServerOptions{
+			Dir: w.dir, Registry: w.registry, Supervisor: processes, Logs: w.logs,
+			Logger: slog.New(slog.DiscardHandler),
+		})
+	}()
+	w.listening(t)
+	if err := os.Remove(filepath.Join(w.dir, "daemon.lock")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the daemon did not end")
+		cancel()
+		<-done
+	}
+}
+
 func TestASocketPathThatIsTooLong(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("a", 100))

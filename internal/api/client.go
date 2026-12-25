@@ -102,16 +102,9 @@ func (c *Client) Follow(ctx context.Context, instance string, source core.LogSou
 	return c.post(ctx, _pathFollow, follow{Instance: instance, Source: source})
 }
 
-// Stop stops everything of an instance. Without a daemon nothing runs.
+// Stop stops everything of an instance. Without a daemon it starts one, which
+// ends what an earlier one left running.
 func (c *Client) Stop(ctx context.Context, instance string) error {
-	var daemon hello
-	err := c.send(ctx, http.MethodGet, _pathHello, nil, &daemon)
-	if errors.Is(err, errDown) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	return c.post(ctx, _pathStop, instanceOnly{Instance: instance})
 }
 

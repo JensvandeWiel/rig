@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -272,6 +273,14 @@ func readerOnlyReads(
 	got, err := query(t, instance, core.RoleRead, dev, "SHOW default_transaction_read_only")
 	if err != nil || got != "on" {
 		t.Errorf("read-only is %q after provisioning again, %v", got, err)
+	}
+	// A registry that was lost makes up new passwords, which is told at once.
+	other := instance
+	other.Secrets = maps.Clone(instance.Secrets)
+	other.Secrets[core.RoleAdmin] = "another"
+	err = driver.Provision(t.Context(), server, other)
+	if err == nil || !strings.Contains(err.Error(), "start empty") {
+		t.Errorf("another password: %v", err)
 	}
 }
 

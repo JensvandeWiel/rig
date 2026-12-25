@@ -72,12 +72,18 @@ func TestUpAndDown(t *testing.T) {
 		t.Errorf("status lacks the server: %q", &s.stdout)
 	}
 
+	// A checkout that was moved is still the one that runs.
+	moved := s.options.Dir + "-moved"
+	if err := os.Rename(s.options.Dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	s.options.Dir = moved
 	s.expect(t, 0, "", "down")
 	if got := s.processNames(); len(got) != 0 {
 		t.Errorf("still runs %q", got)
 	}
 	s.expect(t, 0, "", "down")
-	if !strings.Contains(s.stdout.String(), "Nothing was running") {
+	if !strings.Contains(s.stdout.String(), "Nothing of this checkout is running") {
 		t.Errorf("output %q", &s.stdout)
 	}
 }

@@ -575,7 +575,18 @@ func (u *up) writeState(name string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), _stateDirPerm); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, data, _stateFilePerm); err != nil {
+	// In one step: half a record would seed the database again.
+	tmp, err := os.CreateTemp(filepath.Dir(path), name+"-*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	// After the rename there is nothing left to remove.
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(data)
+	if err = errors.Join(writeErr, tmp.Chmod(_stateFilePerm), tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
@@ -596,13 +607,20 @@ func (a *App) Down(ctx context.Context, dir string, supervision Supervision) (bo
 	if err != nil {
 		return false, fmt.Errorf("read the instance ID: %w", err)
 	}
-	record, found, err := a.deps.Registry.Record(ctx, instanceID)
+	_, found, err := a.deps.Registry.Record(ctx, instanceID)
 	if err != nil {
 		return false, fmt.Errorf("read the registry: %w", err)
 	}
+	if instanceID == "" || !found {
+		return false, nil
+	}
 	// A copied repository keeps its IDs: its `down` stops nothing of the
-	// original.
-	if instanceID == "" || !found || record.Root != checkout.Root {
+	// original. A moved one is still the same.
+	copied, err := a.deps.Repository.Copied(ctx, checkout)
+	if err != nil {
+		return false, fmt.Errorf("tell a copy from its original: %w", err)
+	}
+	if copied {
 		return false, nil
 	}
 	running, err := supervision.Processes(ctx, instanceID)

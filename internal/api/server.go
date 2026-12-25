@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,6 +33,8 @@ const (
 	// Both cross a local socket at once.
 	_readTimeout     = 3 * time.Second
 	_shutdownTimeout = 5 * time.Second
+	// _watch is how often the daemon looks whether it still has its lock.
+	_watch = time.Second
 )
 
 // Supervisor is what the daemon does with processes.
@@ -105,6 +108,11 @@ func Serve(ctx context.Context, opts ServerOptions) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &server{opts: opts, shutdown: stop}
+	// Stopped and waited for before the supervisor closes.
+	var watching sync.WaitGroup
+	defer watching.Wait()
+	defer stop()
+	watching.Go(func() { watch(ctx, lock, stop) })
 	web := &http.Server{Handler: s.routes(), ReadTimeout: _readTimeout}
 	served := make(chan error, 1)
 	go func() { served <- web.Serve(listener) }()
@@ -156,6 +164,26 @@ func acquire(dir string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	return file, nil
+}
+
+// watch ends the daemon when its state directory is removed: another daemon
+// could then start beside it, on the same data.
+func watch(ctx context.Context, lock *os.File, stop func()) {
+	ticker := time.NewTicker(_watch)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		held, heldErr := lock.Stat()
+		there, thereErr := os.Stat(lock.Name())
+		if errors.Is(thereErr, fs.ErrNotExist) || heldErr == nil && thereErr == nil && !os.SameFile(held, there) {
+			stop()
+			return
+		}
+	}
 }
 
 func (s *server) routes() http.Handler {

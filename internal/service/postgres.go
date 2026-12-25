@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -26,6 +27,8 @@ const (
 	// The databases every cluster has.
 	_template    = "template1"
 	_maintenance = "postgres"
+	// The SQLSTATE of a refused password.
+	_wrongPassword = "28P01"
 )
 
 // _access says who may connect to what. The test databases, and those that
@@ -173,9 +176,20 @@ func (p Postgres) Provision(ctx context.Context, server core.ServiceInstance, in
 		}
 		return u.String()
 	}
+	var refused error
 	err = until(ctx, "PostgreSQL", func(ctx context.Context) error {
-		return session(ctx, address(_maintenance), func(c *pgx.Conn) error { return c.Ping(ctx) })
+		pingErr := session(ctx, address(_maintenance), func(c *pgx.Conn) error { return c.Ping(ctx) })
+		// Waiting does not change a password.
+		if failure, ok := errors.AsType[*pgconn.PgError](pingErr); ok && failure.Code == _wrongPassword {
+			refused = pingErr
+			return nil
+		}
+		return pingErr
 	})
+	if refused != nil {
+		return fmt.Errorf("the data in %s has another password than rig's registry, which may have been lost; "+
+			"remove that directory to start empty: %w", server.Dir, refused)
+	}
 	if err != nil {
 		return err
 	}
