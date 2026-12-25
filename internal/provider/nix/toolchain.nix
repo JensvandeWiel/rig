@@ -29,6 +29,17 @@ let
       lib.unique (enabled ++ map (name: attr all name "PHP extension ${name}") wanted)
     );
 
+  # phpdbg runs no auto_prepend_file, so rig's guard could not keep a test run
+  # in it away from development data. It is left out, without compiling PHP.
+  withoutDebugger = package: {
+    inherit (package) version;
+    package = pkgs.symlinkJoin {
+      inherit (package) name;
+      paths = [ package ];
+      postBuild = "rm $out/bin/phpdbg";
+    };
+  };
+
   # These come with the server and need no package.
   contrib = [
     "bloom"
@@ -68,7 +79,7 @@ let
     };
 
   build = {
-    php = _: plain php;
+    php = _: withoutDebugger php;
     composer = _: plain php.packages.composer;
     node = tool: plain (attr pkgs "nodejs_${series 1 tool.version}" "Node ${tool.version}");
     bun = _: plain pkgs.bun;

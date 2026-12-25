@@ -287,6 +287,12 @@ func checkRefusals(t *testing.T, toolchain core.Environment) {
 func TestGuard(t *testing.T) {
 	t.Parallel()
 	toolchain := newServers(t).toolchain
+	// It would run tests without the guard.
+	for _, dir := range toolchain.Path {
+		if _, err := os.Stat(filepath.Join(dir, "phpdbg")); err == nil {
+			t.Errorf("the toolchain has phpdbg in %s", dir)
+		}
+	}
 	development := map[string]string{
 		"DB_DATABASE": "shop", "DB_USERNAME": core.RoleDev, "DB_PASSWORD": "dev-secret",
 		"DB_URL": "", "REDIS_DB": "0",
