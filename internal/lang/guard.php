@@ -48,6 +48,10 @@
         return is_array($data) ? $data : null;
     };
 
+    // From a command line php-cgi says neither what it runs nor with what.
+    if (PHP_SAPI === 'cgi-fcgi' && !isset($_SERVER['REQUEST_METHOD'])) {
+        $fail('the guard cannot follow php-cgi on the command line; use php');
+    }
     // Without these the guard cannot tell what is about to run.
     if (PHP_SAPI === 'cli' && !isset($_SERVER['argv'])) {
         $fail('PHP hides its arguments from the guard; leave variables_order and register_argc_argv as they are');
@@ -91,9 +95,10 @@
     $root = $real === false ? null : $find(dirname($real));
     $cwd = getcwd();
     $here = $cwd === false ? null : $find(realpath($cwd) ?: $cwd);
-    // A tool from elsewhere works on where it was started. A checkout nested in
-    // that one is an application of its own, set up or not.
-    if ($root === null || (!$known($root) && $known($here) && strncmp("$root/", "$here/", strlen($here) + 1) !== 0)) {
+    // A tool from outside any checkout, or from one around this one, works on
+    // where it was started. Any other checkout is an application of its own,
+    // set up or not.
+    if ($root === null || (!$known($root) && $known($here) && strncmp("$here/", "$root/", strlen($root) + 1) === 0)) {
         $root = $here;
     }
 
@@ -117,8 +122,10 @@
                 $git = "$root/$git";
             }
         }
-        $marker = is_file("$git/rig/guard-id") ? trim((string) file_get_contents("$git/rig/guard-id")) : '';
-        if ($marker === '' || $marker !== ($record['marker'] ?? '')) {
+        // A copy of the checkout has the same token, in a file of its own.
+        $id = "$git/rig/guard-id";
+        $marker = is_file($id) ? trim((string) file_get_contents($id)) : '';
+        if ($marker === '' || $marker !== ($record['marker'] ?? '') || fileinode($id) !== ($record['inode'] ?? 0)) {
             $strip($record['managed'] ?? []);
             $record = null;
         }
@@ -189,13 +196,18 @@
     // What the test configuration forces would apply after this.
     $given = [];
     for ($i = 1; $i < count($argv); $i++) {
-        $arg = (string) $argv[$i];
-        // PHPUnit takes a long option shortened, as in "--conf".
-        [$option, $value] = explode('=', $arg, 2) + [1 => null];
-        if ($arg === '-c' || (strlen($option) > 2 && strncmp('--configuration', $option, strlen($option)) === 0)) {
-            $given[] = $value ?? (string) ($argv[$i + 1] ?? '');
-        } elseif (strncmp($arg, '-c', 2) === 0 && strlen($arg) > 2) {
-            $given[] = ltrim(substr($arg, 2), '=');
+        // Read as PHPUnit does: it trims, takes a long option shortened, as in
+        // "--conf", and of its value only what is before a further "=".
+        $arg = trim((string) $argv[$i]);
+        $next = trim((string) ($argv[$i + 1] ?? ''));
+        $parts = explode('=', $arg);
+        $long = strlen($parts[0]) > 2 && strncmp('--configuration', $parts[0], strlen($parts[0])) === 0;
+        if ($long) {
+            $given[] = ($parts[1] ?? '') !== '' ? $parts[1] : $next;
+        } elseif ($arg === '-c') {
+            $given[] = $next;
+        } elseif (strncmp($arg, '-c', 2) === 0) {
+            $given[] = substr($arg, 2);
         }
     }
     $files = [];

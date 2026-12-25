@@ -168,8 +168,29 @@ func checkWaysAround(t *testing.T, a *app, testRun map[string]string) {
 		}
 	}
 
+	// php-cgi says nothing of what it runs, so it may not.
+	command := slices.Concat([]string{"-i"}, envbuild.Merge([]string{"PATH=/usr/bin:/bin"}, a.resolved),
+		[]string{"php-cgi", "-q", "vendor/bin/phpunit"})
+	out, err := (execx.Runner{}).Output(t.Context(), a.root, "env", command...)
+	if err == nil || strings.Contains(string(out), "DB_DATABASE") {
+		t.Errorf("php-cgi ran: %s %v", out, err)
+	}
+	// A copy of the checkout has its token, in another file.
+	id := filepath.Join(a.root, ".git", "rig", "guard-id")
+	token, err := os.ReadFile(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.write(t, ".git/rig/copy", string(token))
+	if err = os.Rename(filepath.Join(a.root, ".git", "rig", "copy"), id); err != nil {
+		t.Fatal(err)
+	}
+	if seen, runErr := a.php(t, a.root, nil, "vendor/bin/phpunit"); runErr == nil {
+		t.Errorf("the tests of a copy ran with %v", seen)
+	}
+
 	// Another checkout where this one was gets nothing of it.
-	if err := os.RemoveAll(filepath.Join(a.root, ".git")); err != nil {
+	if err = os.RemoveAll(filepath.Join(a.root, ".git")); err != nil {
 		t.Fatal(err)
 	}
 	a.write(t, ".git/HEAD", "")
@@ -211,6 +232,7 @@ func checkUnknownCheckouts(t *testing.T, a *app) {
 		}
 	}
 	refused(t, a, "run `rig up`", "sub/vendor/bin/phpunit")
+	refused(t, a, "run `rig up`", "../plain/vendor/bin/phpunit")
 }
 
 func checkRefusals(t *testing.T, toolchain core.Environment) {
@@ -246,6 +268,8 @@ func checkRefusals(t *testing.T, toolchain core.Environment) {
 		refused(t, a, name+".xml", "vendor/bin/phpunit", "-c", name+".xml")
 		refused(t, a, name+".xml", "vendor/bin/phpunit", "--conf", name+".xml")
 		refused(t, a, name+".xml", "vendor/bin/phpunit", "--config="+name+".xml")
+		refused(t, a, name+".xml", "vendor/bin/phpunit", " --configuration="+name+".xml")
+		refused(t, a, name+".xml", "vendor/bin/phpunit", "--configuration==x", name+".xml")
 	}
 	a.write(t, "phpunit.xml", `<phpunit><php><server name="DB_URL" value="x"/></php></phpunit>`)
 	refused(t, a, "phpunit.xml sets DB_URL", "artisan", "test")

@@ -72,6 +72,9 @@ func belongs(dir string, checkout core.Checkout) error {
 	}
 	own := filepath.Join(checkout.Root, ".git")
 	if sameFile(own, checkout.GitDir) {
+		if linkedElsewhere(own) {
+			return refuse(own + " is a link to the git directory of another checkout")
+		}
 		return nil
 	}
 	back, err := readID(filepath.Join(checkout.GitDir, "gitdir"))
@@ -106,6 +109,17 @@ func within(dir, root string) bool {
 		}
 		resolved = parent
 	}
+}
+
+// linkedElsewhere reports whether path is a link to some ".git", which is
+// another checkout's.
+func linkedElsewhere(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	target, err := filepath.EvalSymlinks(path)
+	return err != nil || filepath.Base(target) == ".git"
 }
 
 func sameFile(a, b string) bool {
@@ -152,6 +166,18 @@ func (r *Repository) InstanceID(_ context.Context, checkout core.Checkout) (stri
 // EnsureInstanceID returns the instance ID, creating it first when needed.
 func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout) (string, error) {
 	return ensureID(instanceFile(checkout))
+}
+
+// Copied reports whether the checkout was copied, with its IDs, from one that
+// still exists. It changes nothing.
+func (r *Repository) Copied(_ context.Context, checkout core.Checkout) (bool, error) {
+	// Without a note there is nothing to compare with.
+	noted, err := readID(homeFile(checkout.CommonDir))
+	if err != nil || noted == "" {
+		return false, err
+	}
+	_, copied, err := home(checkout)
+	return copied, err
 }
 
 // SeparateCopy removes the IDs from a checkout that was copied with them.

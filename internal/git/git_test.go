@@ -155,6 +155,13 @@ func TestACopyInPlaceOfTheOriginal(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS(aside)); err != nil {
 		t.Fatal(err)
 	}
+	// Told without changing anything, so that it can be asked again.
+	for path, want := range map[string]bool{dir: true, aside: false, dir + "/.": true} {
+		copied, err := repository.Copied(t.Context(), find(t, repository, path))
+		if err != nil || copied != want {
+			t.Errorf("%s: copied %v, %v", path, copied, err)
+		}
+	}
 	separate(t, repository, find(t, repository, dir), true)
 	separate(t, repository, find(t, repository, aside), false)
 }
@@ -188,6 +195,16 @@ func TestACheckoutThatPointsElsewhere(t *testing.T) {
 		if core.CodeOf(err) != core.CodeNotProject {
 			t.Errorf("%s: %v", dir, err)
 		}
+	}
+	linked := filepath.Join(parent, "linked")
+	if err := os.Mkdir(linked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "victim", ".git"), filepath.Join(linked, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.New(runner).Find(t.Context(), linked); core.CodeOf(err) != core.CodeNotProject {
+		t.Errorf("a link to another checkout: %v", err)
 	}
 	// A git directory of its own, kept elsewhere, is fine.
 	separate, store := filepath.Join(parent, "separate"), filepath.Join(parent, "store")

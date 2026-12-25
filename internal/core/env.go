@@ -157,6 +157,15 @@ func (a *App) instance(ctx context.Context, p *Project) (Instance, bool, error) 
 	if projectID == "" || instanceID == "" {
 		return Instance{}, false, nil
 	}
+	// A copy where the original was has its IDs and its path, and no claim to
+	// its data.
+	copied, err := a.deps.Repository.Copied(ctx, p.Checkout)
+	if err != nil {
+		return Instance{}, false, fmt.Errorf("tell a copy from its original: %w", err)
+	}
+	if copied {
+		return Instance{}, false, nil
+	}
 	project, _, err := a.deps.Registry.Record(ctx, projectID)
 	if err != nil {
 		return Instance{}, false, fmt.Errorf("read the registry: %w", err)

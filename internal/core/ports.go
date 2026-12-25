@@ -128,6 +128,9 @@ type Repository interface {
 	InstanceID(ctx context.Context, checkout Checkout) (string, error)
 	// EnsureInstanceID returns the ID, creating it first when needed.
 	EnsureInstanceID(ctx context.Context, checkout Checkout) (string, error)
+	// Copied reports whether the checkout still has the IDs of one that it was
+	// copied from.
+	Copied(ctx context.Context, checkout Checkout) (bool, error)
 	// SeparateCopy removes the IDs from a checkout that was copied, with them,
 	// from one that still exists. It reports whether it did.
 	SeparateCopy(ctx context.Context, checkout Checkout) (bool, error)

@@ -82,9 +82,10 @@ func (Valkey) Prepare(
 		config.WriteString(s.name + " " + s.value + "\n")
 	}
 	// The password is in the application's environment. It may not reconfigure
-	// the server: open it to the network, drop the password or load code.
+	// the server: open it to the network, drop the password or load code. Nor
+	// may a test run reach the development data from its own database.
 	for _, command := range []string{
-		"ACL", "CONFIG", "DEBUG", "MIGRATE", "MODULE", "REPLICAOF", "SHUTDOWN", "SLAVEOF",
+		"ACL", "CONFIG", "DEBUG", "FLUSHALL", "MIGRATE", "MODULE", "REPLICAOF", "SHUTDOWN", "SLAVEOF", "SWAPDB",
 	} {
 		config.WriteString("rename-command " + command + ` ""` + "\n")
 	}

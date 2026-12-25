@@ -61,6 +61,8 @@ func (r *fakeRepository) Find(context.Context, string) (core.Checkout, error) {
 
 func (r *fakeRepository) ProjectID(context.Context, core.Checkout) (string, error) { return r.id, nil }
 
+func (r *fakeRepository) Copied(context.Context, core.Checkout) (bool, error) { return r.copied, nil }
+
 func (r *fakeRepository) SeparateCopy(context.Context, core.Checkout) (bool, error) {
 	if !r.copied {
 		return false, nil

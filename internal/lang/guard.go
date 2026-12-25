@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -46,7 +47,9 @@ type guardRecord struct {
 	Root string `json:"root"`
 	// Marker is also in the checkout's git directory. Another checkout at the
 	// same path does not have it.
-	Marker      string            `json:"marker"`
+	Marker string `json:"marker"`
+	// Inode is that of the file with the marker, which a copy does not share.
+	Inode       uint64            `json:"inode"`
 	Off         bool              `json:"off"`
 	Provisioned bool              `json:"provisioned"`
 	Managed     []string          `json:"managed"`
@@ -102,7 +105,12 @@ func (p PHP) writeGuard(request core.GuardRequest) error {
 	if err != nil {
 		return err
 	}
+	inode, err := fileInode(filepath.Join(request.GitDir, "rig", "guard-id"))
+	if err != nil {
+		return err
+	}
 	record := guardRecord{
+		Inode:       inode,
 		Root:        root,
 		Marker:      marker,
 		Off:         request.Mode == core.EnvOff,
@@ -139,6 +147,18 @@ func (p PHP) writeGuard(request core.GuardRequest) error {
 		}
 	}
 	return nil
+}
+
+func fileInode(path string) (uint64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, fmt.Errorf("look at %s: %w", path, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("%s has no inode", path)
+	}
+	return stat.Ino, nil
 }
 
 // checkoutMarker returns the checkout's own token, making it first when needed.

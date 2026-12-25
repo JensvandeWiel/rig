@@ -361,7 +361,9 @@ func TestValkeyAsksForItsPassword(t *testing.T) {
 	if err := (service.Valkey{}).Provision(ctx, server, wrong); err == nil {
 		t.Error("a wrong password was accepted")
 	}
-	for _, command := range []string{"CONFIG SET bind 0.0.0.0", "ACL LIST", "SHUTDOWN NOSAVE"} {
+	for _, command := range []string{
+		"CONFIG SET bind 0.0.0.0", "ACL LIST", "SHUTDOWN NOSAVE", "FLUSHALL", "SWAPDB 0 2",
+	} {
 		reply := valkeyCommand(t, instance.Ports["valkey"], "secret", command)
 		if !strings.HasPrefix(reply, "-ERR unknown command") {
 			t.Errorf("%s answered %q", command, reply)
