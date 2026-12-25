@@ -56,6 +56,9 @@ type Framework interface {
 	Env(cfg Config, instance Instance) []EnvVar
 	// LogSources lists the log files the application writes itself.
 	LogSources(instance Instance) []LogSource
+	// Tests says how to tell a test run and what keeps it away from
+	// development data. An instance that is not provisioned has only a root.
+	Tests(cfg Config, instance Instance) TestPlan
 }
 
 // Input is a pinned source a provider builds from.

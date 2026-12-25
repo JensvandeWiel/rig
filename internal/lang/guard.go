@@ -1,0 +1,194 @@
+package lang
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+)
+
+const (
+	_guardDirPerm  = 0o700
+	_guardFilePerm = 0o600
+
+	_scanDir = "PHP_INI_SCAN_DIR"
+)
+
+//go:embed guard.php
+var _guardScript []byte
+
+var _ core.Guarder = PHP{}
+
+// guardRules is what tells a test run apart. guard.php reads it.
+type guardRules struct {
+	Scripts     []string            `json:"scripts"`
+	Commands    map[string][]string `json:"commands"`
+	Refused     map[string][]string `json:"refused"`
+	ConfigFiles []string            `json:"configFiles"`
+	Unforced    []string            `json:"unforced"`
+	Refusal     string              `json:"refusal"`
+}
+
+// guardRecord is what guard.php knows of one checkout. It has passwords.
+type guardRecord struct {
+	Root        string            `json:"root"`
+	Off         bool              `json:"off"`
+	Provisioned bool              `json:"provisioned"`
+	Managed     []string          `json:"managed"`
+	Env         map[string]string `json:"env"`
+	TestEnv     map[string]string `json:"testEnv"`
+	NoCache     map[string]string `json:"noCache"`
+	Tests       guardRules        `json:"tests"`
+}
+
+// Guard implements [core.Guarder]: it writes guard.php, an ini file that loads
+// it before every program, and the record of the checkout.
+func (p PHP) Guard(_ context.Context, request core.GuardRequest) (map[string]string, error) {
+	if p.GuardDir == "" {
+		return map[string]string{}, nil
+	}
+	scan, err := wrapperINIDir(request.Toolchain.Path)
+	if err != nil {
+		return nil, err
+	}
+	// ":" separates the directories PHP scans, and the path is quoted in an ini.
+	if strings.ContainsAny(p.GuardDir, ":\"\n") {
+		return nil, core.ConfigErrorf("the state directory %q may not have a colon or a quote", p.GuardDir)
+	}
+	if err = p.writeGuard(request); err != nil {
+		return nil, err
+	}
+	// The wrapper only sets its directory when none is set, so it is listed
+	// here, or every extension would be lost.
+	if request.Mode != core.EnvOff {
+		scan += ":" + filepath.Join(p.GuardDir, "ini")
+	}
+	return map[string]string{
+		_scanDir:      scan,
+		"RIG_ROOT":    realPath(request.Root),
+		"RIG_MANAGED": strings.Join(request.Managed, ","),
+	}, nil
+}
+
+func (p PHP) writeGuard(request core.GuardRequest) error {
+	root := realPath(request.Root)
+	sum := sha256.Sum256([]byte(root))
+	name := hex.EncodeToString(sum[:])
+	tests := request.Tests
+	rules := guardRules{
+		Scripts:     tests.Scripts,
+		Commands:    tests.Commands,
+		Refused:     tests.Refused,
+		ConfigFiles: tests.ConfigFiles,
+		Unforced:    tests.Unforced,
+		Refusal:     tests.Refusal,
+	}
+	record := guardRecord{
+		Root:        root,
+		Off:         request.Mode == core.EnvOff,
+		Provisioned: request.Provisioned,
+		Managed:     request.Managed,
+		Env:         envMap(request.Variables),
+		TestEnv:     envMap(tests.Env),
+		NoCache:     map[string]string{},
+		Tests:       rules,
+	}
+	for _, variable := range tests.NoCache {
+		record.NoCache[variable] = filepath.Join(p.GuardDir, "nocache", name+"-"+variable+".php")
+	}
+	recordData, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("encode the guard's record: %w", err)
+	}
+	// For a checkout that has no record yet, whether to refuse does not matter.
+	rules.Refusal = ""
+	rulesData, err := json.Marshal(rules)
+	if err != nil {
+		return fmt.Errorf("encode the guard's rules: %w", err)
+	}
+	script := filepath.Join(p.GuardDir, "guard.php")
+	files := map[string][]byte{
+		script: _guardScript,
+		filepath.Join(p.GuardDir, "ini", "zz-rig.ini"):       []byte("auto_prepend_file=\"" + script + "\"\n"),
+		filepath.Join(p.GuardDir, "rules.json"):              rulesData,
+		filepath.Join(p.GuardDir, "checkouts", name+".json"): recordData,
+	}
+	for path, data := range files {
+		if err = writeGuardFile(path, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func envMap(variables []core.EnvVar) map[string]string {
+	out := map[string]string{}
+	for _, v := range variables {
+		out[v.Name] = v.Value
+	}
+	return out
+}
+
+// wrapperINIDir returns the directory that the PHP on path reads its ini files
+// from, the one with its extensions. That is how nixpkgs lays it out.
+func wrapperINIDir(path []string) (string, error) {
+	for _, dir := range path {
+		if _, err := os.Stat(filepath.Join(dir, _php)); err != nil {
+			continue
+		}
+		lib := filepath.Join(filepath.Dir(dir), "lib")
+		if _, err := os.Stat(filepath.Join(lib, "php.ini")); err == nil {
+			return lib, nil
+		}
+	}
+	return "", errors.New("the toolchain has no PHP with a php.ini beside it")
+}
+
+// realPath is the path as PHP's realpath gives it.
+func realPath(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	return resolved
+}
+
+// writeGuardFile replaces a file in one step, so that a PHP that starts now
+// reads the old or the new one. An unchanged file is left alone.
+func writeGuardFile(path string, data []byte) error {
+	old, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	if err = os.MkdirAll(filepath.Dir(path), _guardDirPerm); err != nil {
+		return fmt.Errorf("create the guard's directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	// After the rename there is nothing left to remove.
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(data)
+	err = errors.Join(writeErr, tmp.Chmod(_guardFilePerm), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}

@@ -23,7 +23,10 @@ const (
 var _iniKey = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.]*$`)
 
 // PHP is the PHP runtime.
-type PHP struct{}
+type PHP struct {
+	// GuardDir is where the guard's files go, see [PHP.Guard]. Empty writes none.
+	GuardDir string
+}
 
 // Name implements [core.Runtime].
 func (PHP) Name() string { return _php }

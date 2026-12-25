@@ -26,6 +26,16 @@ rig logs -f         # follow the logs of its processes
 the only one that writes `rig`'s registry. Its own messages are in
 `~/.local/state/rig/daemon.log`, and `status` and `logs` work without it.
 
+In a `rig` shell, PHP loads a small guard before every program. It gives the
+program its own checkout's variables, even when the shell still has another
+checkout's, and gives test runs (PHPUnit, Pest, `artisan test`,
+`--env=testing`) the test database and a role that can reach nothing else. Test
+runs are refused while a checkout has no database of its own, and so is
+`artisan dusk`.
+
+The guard does not cover a PHP that does not load it (your IDE's own, or the one
+of your flake), `php -r`, Codeception, Behat or `env.mode = "off"`.
+
 There are no releases yet. Build it with
 `nix develop --command go build -o bin/rig ./cmd/rig`.
 

@@ -79,6 +79,44 @@ func (l Laravel) Env(cfg core.Config, instance core.Instance) []core.EnvVar {
 	return out
 }
 
+// Tests implements [core.Framework]. With a database server, tests get the test
+// database and the role that can reach nothing else.
+func (l Laravel) Tests(cfg core.Config, instance core.Instance) core.TestPlan {
+	plan := core.TestPlan{
+		// A cached configuration would send tests to development data.
+		NoCache:     []string{"APP_CONFIG_CACHE"},
+		Scripts:     []string{"phpunit", "pest", "paratest", "phpunit-wrapper"},
+		Commands:    map[string][]string{"artisan": {"test"}},
+		Refused:     map[string][]string{"artisan": {"dusk"}},
+		ConfigFiles: []string{"phpunit.xml", "phpunit.dist.xml", "phpunit.xml.dist"},
+		Unforced:    []string{"DB_*", "REDIS_*"},
+	}
+	set := func(name, value string) {
+		plan.Env = append(plan.Env, core.EnvVar{Name: name, Value: value, Source: l.Name()})
+	}
+	_, postgres := cfg.Services[core.ServicePostgres]
+	_, mysql := cfg.Services[core.ServiceMySQL]
+	// Set, and empty: unset, a .env file would supply it again.
+	set("DB_URL", "")
+	switch {
+	case cfg.Test == core.TestSQLiteMemory || !postgres && !mysql && cfg.Test == "":
+		set("DB_CONNECTION", "sqlite")
+		set("DB_DATABASE", ":memory:")
+	case postgres || mysql:
+		set("DB_DATABASE", instance.TestDatabase())
+		set("DB_USERNAME", core.RoleTest)
+		set("DB_PASSWORD", instance.Secrets[core.RoleTest])
+	default:
+		plan.Refusal = "test.database is \"" + string(cfg.Test) + "\", but rig.toml has no database service"
+	}
+	if _, ok := cfg.Services[core.ServiceValkey]; ok {
+		set("REDIS_DB", "2")
+		set("REDIS_CACHE_DB", "3")
+	}
+	set("MAIL_MAILER", "array")
+	return plan
+}
+
 // LogSources implements [core.Framework].
 func (l Laravel) LogSources(instance core.Instance) []core.LogSource {
 	return []core.LogSource{{Name: l.Name(), Path: filepath.Join(instance.Root, "storage", "logs", "laravel.log")}}

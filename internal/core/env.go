@@ -80,6 +80,9 @@ func (a *App) Environment(ctx context.Context, dir string) (Resolved, error) {
 	if resolved.Mode != EnvOff {
 		resolved.Managed = managedNames(project.Framework, project.Runtimes)
 	}
+	if err = a.guard(ctx, project, &resolved); err != nil {
+		return Resolved{}, err
+	}
 	return resolved, nil
 }
 

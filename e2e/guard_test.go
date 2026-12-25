@@ -1,0 +1,231 @@
+//go:build platform
+
+package e2e_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/envbuild"
+	"github.com/JensvandeWiel/rig/internal/execx"
+	"github.com/JensvandeWiel/rig/internal/framework"
+	"github.com/JensvandeWiel/rig/internal/lang"
+)
+
+// _printEnv prints what a PHP program sees, the same through every door.
+const _printEnv = `<?php
+$seen = ['ext' => count(get_loaded_extensions())];
+foreach (['DB_CONNECTION', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD', 'DB_URL', 'DB_HOST', 'REDIS_DB',
+    'REDIS_HOST', 'MAIL_MAILER', 'APP_CONFIG_CACHE', 'RIG_TESTING'] as $name) {
+    $value = getenv($name);
+    if ($value !== ($_ENV[$name] ?? $value) || $value !== ($_SERVER[$name] ?? $value)) {
+        $value = 'differs';
+    }
+    if ($value !== false) {
+        $seen[$name] = $value;
+    }
+}
+echo json_encode($seen);
+`
+
+// app is a Laravel-shaped project with a guard, and the shell of its developer.
+type app struct {
+	root     string
+	guard    string
+	resolved core.Resolved
+}
+
+func newApp(t *testing.T, toolchain core.Environment, mode core.EnvMode, provisioned bool) *app {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{root: filepath.Join(root, "shop"), guard: filepath.Join(root, "guard")}
+	a.write(t, "rig.toml", "")
+	for _, script := range []string{"artisan", "public/index.php", "vendor/bin/phpunit", "vendor/bin/pest"} {
+		a.write(t, script, _printEnv)
+	}
+	cfg := core.Config{
+		Test:     core.TestService,
+		Services: make(map[core.ServiceKind]core.Service),
+	}
+	cfg.Services[core.ServicePostgres] = core.Service{Version: "18"}
+	cfg.Services[core.ServiceValkey] = core.Service{Version: "9"}
+	instance := core.Instance{
+		Name: "shop", Root: a.root,
+		Ports:   map[string]int{"PORT_WEB": 20000, "postgres": 20001, "valkey": 20002},
+		Secrets: map[string]string{core.RoleDev: "dev-secret", core.RoleTest: "test-secret"},
+	}
+	laravel := framework.Laravel{}
+	request := core.GuardRequest{
+		Root: a.root, Mode: mode, Toolchain: toolchain, Provisioned: provisioned,
+		Tests: laravel.Tests(cfg, instance),
+	}
+	if mode != core.EnvOff {
+		request.Managed = append([]string{"PORT_*"}, laravel.ManagedEnv()...)
+	}
+	if provisioned && mode != core.EnvOff {
+		request.Variables = laravel.Env(cfg, instance)
+	}
+	vars, err := lang.PHP{GuardDir: a.guard}.Guard(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.resolved = core.Resolved{
+		Toolchain: core.Environment{Path: toolchain.Path, Vars: vars},
+		Mode:      mode, Managed: request.Managed, Variables: request.Variables,
+	}
+	return a
+}
+
+func (a *app) write(t *testing.T, name, content string) {
+	t.Helper()
+	path := filepath.Join(a.root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// php runs PHP in dir, from a shell that has rig's environment and, on top of
+// it, what stale sets.
+func (a *app) php(t *testing.T, dir string, stale []string, args ...string) (map[string]any, error) {
+	t.Helper()
+	environ := envbuild.Merge([]string{"PATH=/usr/bin:/bin"}, a.resolved)
+	command := slices.Concat([]string{"-i"}, environ, stale, []string{"php"}, args)
+	out, err := (execx.Runner{}).Output(t.Context(), dir, "env", command...)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]any{}
+	if err = json.Unmarshal(out, &seen); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	return seen, nil
+}
+
+func expect(t *testing.T, seen map[string]any, err error, want map[string]string) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range want {
+		if seen[name] != value {
+			t.Errorf("%s is %v, want %q", name, seen[name], value)
+		}
+	}
+}
+
+// The environment of another checkout, as a shell that moved would have it.
+func staleShell() []string {
+	return []string{
+		"RIG_ROOT=/elsewhere", "RIG_MANAGED=PORT_*,DB_*,REDIS_*,MAIL_MAILER",
+		"DB_DATABASE=other", "DB_USERNAME=rig_dev", "DB_PASSWORD=other", "DB_URL=pgsql://other", "REDIS_DB=0",
+	}
+}
+
+func TestGuard(t *testing.T) {
+	t.Parallel()
+	toolchain := newServers(t).toolchain
+	development := map[string]string{
+		"DB_DATABASE": "shop", "DB_USERNAME": core.RoleDev, "DB_PASSWORD": "dev-secret",
+		"DB_URL": "", "REDIS_DB": "0",
+	}
+	testRun := map[string]string{
+		"DB_DATABASE": "shop__test", "DB_USERNAME": core.RoleTest, "DB_PASSWORD": "test-secret",
+		"DB_URL": "", "REDIS_DB": "2", "MAIL_MAILER": "array", "RIG_TESTING": "1",
+	}
+
+	t.Run("stale variables are overwritten", func(t *testing.T) {
+		t.Parallel()
+		a := newApp(t, toolchain, core.EnvProcess, true)
+		for _, run := range [][]string{
+			{"artisan", "migrate:fresh"},
+			// Not through the shell's environment alone: the script decides.
+			{filepath.Join(a.root, "public", "index.php")},
+		} {
+			seen, err := a.php(t, a.root, staleShell(), run...)
+			expect(t, seen, err, development)
+			// Every extension of the toolchain is still there.
+			if count, ok := seen["ext"].(float64); !ok || count < 30 {
+				t.Errorf("only %v extensions", seen["ext"])
+			}
+		}
+		seen, err := a.php(t, t.TempDir(), staleShell(), filepath.Join(a.root, "artisan"), "migrate")
+		expect(t, seen, err, development)
+	})
+
+	t.Run("test runs use the test database", func(t *testing.T) {
+		t.Parallel()
+		a := newApp(t, toolchain, core.EnvProcess, true)
+		a.write(t, "phpunit.xml", `<phpunit><php><env name="DB_DATABASE" value="shop"/></php></phpunit>`)
+		for _, run := range [][]string{
+			{"vendor/bin/phpunit"},
+			{"vendor/bin/pest", "--parallel"},
+			{"artisan", "test"},
+			{"artisan", "tes"},
+			{"artisan", "--env=testing", "migrate:fresh"},
+			{"artisan", "migrate:fresh", "--env", "testing"},
+		} {
+			seen, err := a.php(t, a.root, staleShell(), run...)
+			expect(t, seen, err, testRun)
+			if cache, ok := seen["APP_CONFIG_CACHE"].(string); !ok || !strings.HasPrefix(cache, a.guard) {
+				t.Errorf("%v reads the configuration cached in %v", run, seen["APP_CONFIG_CACHE"])
+			}
+		}
+		// A program a test starts is part of the test run.
+		seen, err := a.php(t, a.root, []string{"RIG_TESTING=1"}, "artisan", "queue:work")
+		expect(t, seen, err, testRun)
+	})
+
+	t.Run("off mode leaves the environment alone", func(t *testing.T) {
+		t.Parallel()
+		a := newApp(t, toolchain, core.EnvOff, true)
+		seen, err := a.php(t, a.root, []string{"DB_DATABASE=mine"}, "vendor/bin/phpunit")
+		expect(t, seen, err, map[string]string{"DB_DATABASE": "mine"})
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		t.Parallel()
+		unprovisioned := newApp(t, toolchain, core.EnvProcess, false)
+		if _, err := unprovisioned.php(t, unprovisioned.root, nil, "artisan", "about"); err != nil {
+			t.Errorf("an ordinary command before up: %v", err)
+		}
+		refused := func(a *app, want string, args ...string) {
+			t.Helper()
+			seen, err := a.php(t, a.root, nil, args...)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%v: got %v and %v, want an error with %q", args, err, seen, want)
+			}
+		}
+		refused(unprovisioned, "run `rig up`", "vendor/bin/phpunit")
+
+		// A checkout rig never looked at, with a shell from one that it did.
+		other := newApp(t, toolchain, core.EnvProcess, true)
+		other.write(t, "../copy/rig.toml", "")
+		other.write(t, "../copy/artisan", _printEnv)
+		refused(other, "run `rig up`", "../copy/artisan", "test")
+
+		a := newApp(t, toolchain, core.EnvProcess, true)
+		refused(a, "not supported", "artisan", "dusk")
+		for name, content := range map[string]string{
+			"forced":  `<phpunit><php><env name="DB_DATABASE" value="shop" force="true"/></php></phpunit>`,
+			"server":  `<phpunit><php><server name="REDIS_DB" value="0"/></php></phpunit>`,
+			"invalid": `<phpunit>`,
+		} {
+			a.write(t, name+".xml", content)
+			refused(a, name+".xml", "vendor/bin/phpunit", "--configuration="+name+".xml")
+			refused(a, name+".xml", "vendor/bin/phpunit", "-c", name+".xml")
+		}
+		a.write(t, "phpunit.xml", `<phpunit><php><server name="DB_URL" value="x"/></php></phpunit>`)
+		refused(a, "phpunit.xml sets DB_URL", "artisan", "test")
+	})
+}

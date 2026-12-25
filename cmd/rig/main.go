@@ -66,7 +66,7 @@ func run(ctx context.Context) (int, error) {
 		Codec:      config.Codec{},
 		Provider:   nix.New(nix.Options{Runner: runner, StateDir: stateDir, CacheDir: cacheDir}),
 		Frameworks: []core.Framework{framework.Laravel{}},
-		Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
+		Runtimes:   []core.Runtime{lang.PHP{GuardDir: filepath.Join(stateDir, "guard")}, lang.JavaScript{}},
 		Services:   []core.ServiceDriver{service.Postgres{Runner: runner}, service.Valkey{}},
 		Version:    cmd.Version,
 	})

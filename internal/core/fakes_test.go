@@ -215,6 +215,10 @@ func (fakeFramework) Env(_ core.Config, instance core.Instance) []core.EnvVar {
 
 func (fakeFramework) LogSources(core.Instance) []core.LogSource { return nil }
 
+func (fakeFramework) Tests(_ core.Config, instance core.Instance) core.TestPlan {
+	return core.TestPlan{Env: []core.EnvVar{{Name: "DB_DATABASE", Value: instance.Root}}}
+}
+
 type world struct {
 	app        *core.App
 	provider   *fakeProvider
