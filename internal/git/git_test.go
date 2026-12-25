@@ -89,3 +89,33 @@ func TestAWorktreeHasItsOwnInstanceID(t *testing.T) {
 		t.Errorf("IDs %v", ids)
 	}
 }
+
+func TestForgetRemovesBothIDs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := execx.Runner{}
+	if _, err := runner.Output(t.Context(), dir, "git", "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	repository := git.New(runner)
+	checkout, err := repository.Find(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, projectErr := repository.EnsureProjectID(t.Context(), checkout)
+	instance, instanceErr := repository.EnsureInstanceID(t.Context(), checkout)
+	if projectErr != nil || instanceErr != nil {
+		t.Fatal(projectErr, instanceErr)
+	}
+	// Twice, as after an interrupted run.
+	for range 2 {
+		if err = repository.Forget(t.Context(), checkout); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newProject, projectErr := repository.EnsureProjectID(t.Context(), checkout)
+	newInstance, instanceErr := repository.EnsureInstanceID(t.Context(), checkout)
+	if projectErr != nil || instanceErr != nil || newProject == project || newInstance == instance {
+		t.Errorf("%q %q %v %v", newProject, newInstance, projectErr, instanceErr)
+	}
+}

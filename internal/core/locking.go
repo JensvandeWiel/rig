@@ -133,7 +133,12 @@ func (a *App) currentLock(project *Project) (ProviderLock, error) {
 		return ProviderLock{}, err
 	}
 	pinned, ok := lock.Providers[a.deps.Provider.Name()]
-	if !ok || lock.SettingsHash != settings {
+	// The tools are what gets built, so the hash alone is not enough.
+	sameTool := func(a, b Tool) bool {
+		return a.Name == b.Name && a.Version == b.Version && slices.Equal(a.Extensions, b.Extensions)
+	}
+	if !ok || lock.SettingsHash != settings ||
+		!slices.EqualFunc(sortedTools(pinned.Tools), project.Tools, sameTool) {
 		return ProviderLock{}, stale(LockFile + " does not match " + ConfigFile)
 	}
 	return pinned, nil

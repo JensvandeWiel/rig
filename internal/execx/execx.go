@@ -6,24 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 )
-
-// Command is an interactive command, connected to the given streams.
-type Command struct {
-	Args   []string
-	Env    []string
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
-}
 
 // Runner starts subprocesses.
 type Runner struct{}
@@ -41,40 +30,21 @@ func (Runner) Output(ctx context.Context, dir, name string, args ...string) ([]b
 	return stdout.Bytes(), nil
 }
 
-// Run runs a command in the foreground and returns its exit code. The command
-// is looked up in the PATH of its own environment. Interrupts from the terminal
-// reach the command directly, so rig catches them, does nothing and waits.
-func (Runner) Run(ctx context.Context, command Command) (int, error) {
-	if len(command.Args) == 0 {
-		return 0, errors.New("no command")
+// Exec replaces rig with a command, so that signals and the exit code are the
+// command's own. It returns only when that fails. The command is looked up in
+// the PATH of its own environment.
+func (Runner) Exec(ctx context.Context, args, env []string) error {
+	if len(args) == 0 {
+		return errors.New("no command")
 	}
-	path, err := lookPath(command.Args[0], command.Env)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("run %s: %w", args[0], err)
+	}
+	path, err := lookPath(args[0], env)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	// Not signal.Ignore: the command would inherit that. Nobody reads the channel,
-	// and what does not fit in it is dropped.
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, syscall.SIGINT, syscall.SIGQUIT)
-	defer signal.Stop(interrupts)
-
-	cmd := exec.CommandContext(ctx, path, command.Args[1:]...)
-	cmd.Args[0] = command.Args[0]
-	cmd.Env = command.Env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = command.Stdin, command.Stdout, command.Stderr
-	err = cmd.Run()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		if status, isUnix := exit.Sys().(syscall.WaitStatus); isUnix && status.Signaled() {
-			// The shell convention for a command ended by a signal.
-			const signalled = 128
-			return signalled + int(status.Signal()), nil
-		}
-		return exit.ExitCode(), nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("run %s: %w", command.Args[0], err)
-	}
-	return 0, nil
+	return fmt.Errorf("run %s: %w", args[0], syscall.Exec(path, args, env))
 }
 
 func lookPath(name string, env []string) (string, error) {

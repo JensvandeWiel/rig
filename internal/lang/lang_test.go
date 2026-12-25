@@ -23,12 +23,17 @@ func TestProtectedINIKeysAreRefused(t *testing.T) {
 	keys := []string{
 		"extension", "zend_extension", "auto_prepend_file", "auto_append_file", "open_basedir",
 		"curl.cainfo", "openssl.cafile", "sendmail_path", "opcache.preload", "Extension",
+		"mail.force_extra_parameters", "opcache.file_cache", "a\nextension", "a = 1",
 	}
 	for _, key := range keys {
 		err := validate(phpConfig(core.Section{"ini": map[string]any{key: "x"}}))
 		if core.CodeOf(err) != core.CodeConfig {
 			t.Errorf("%s: got %v", key, err)
 		}
+	}
+	lines := map[string]any{"memory_limit": "1G\nextension=/tmp/x.so"}
+	if err := validate(phpConfig(core.Section{"ini": lines})); core.CodeOf(err) != core.CodeConfig {
+		t.Errorf("a value of two lines: got %v", err)
 	}
 	if err := validate(phpConfig(core.Section{"ini": map[string]any{"memory_limit": "1G"}})); err != nil {
 		t.Error(err)

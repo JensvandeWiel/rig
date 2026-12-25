@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JensvandeWiel/rig/internal/config"
@@ -44,9 +45,16 @@ type fakeRepository struct {
 	id       string
 	instance string
 	linked   bool
+	// original is the checkout this one is a copy of, when there is one.
+	original string
+	// copies counts how often the IDs were forgotten, so that new ones differ.
+	copies int
 }
 
-func (r *fakeRepository) Find(context.Context, string) (core.Checkout, error) {
+func (r *fakeRepository) Find(_ context.Context, dir string) (core.Checkout, error) {
+	if r.original != "" && dir == r.original {
+		return core.Checkout{Root: dir, CommonDir: dir, GitDir: dir}, nil
+	}
 	checkout := core.Checkout{Root: r.root, CommonDir: r.root, GitDir: r.root}
 	if r.linked {
 		checkout.GitDir = r.root + "/worktree"
@@ -56,17 +64,26 @@ func (r *fakeRepository) Find(context.Context, string) (core.Checkout, error) {
 
 func (r *fakeRepository) ProjectID(context.Context, core.Checkout) (string, error) { return r.id, nil }
 
+func (r *fakeRepository) Forget(context.Context, core.Checkout) error {
+	r.id, r.instance, r.copies = "", "", r.copies+1
+	return nil
+}
+
 func (r *fakeRepository) EnsureProjectID(context.Context, core.Checkout) (string, error) {
-	r.id = "project"
+	r.id = "project" + strings.Repeat("-copy", r.copies)
 	return r.id, nil
 }
 
-func (r *fakeRepository) InstanceID(context.Context, core.Checkout) (string, error) {
+func (r *fakeRepository) InstanceID(_ context.Context, checkout core.Checkout) (string, error) {
+	// The original has the ID that every copy started with.
+	if r.original != "" && checkout.Root == r.original {
+		return "instance", nil
+	}
 	return r.instance, nil
 }
 
 func (r *fakeRepository) EnsureInstanceID(context.Context, core.Checkout) (string, error) {
-	r.instance = "instance"
+	r.instance = "instance" + strings.Repeat("-copy", r.copies)
 	return r.instance, nil
 }
 
@@ -74,6 +91,8 @@ type fakeRegistry struct {
 	records   map[string]core.Record
 	approvals []core.Approval
 	envrc     []string
+	// beforeSave runs as another rig would, between a read and a save.
+	beforeSave func()
 }
 
 func (r *fakeRegistry) Approved(_ context.Context, id, hash string) (bool, error) {
@@ -129,10 +148,19 @@ func (r *fakeRegistry) UsedPorts(context.Context) (map[int]bool, error) {
 }
 
 func (r *fakeRegistry) Save(_ context.Context, records ...core.Record) error {
+	if r.beforeSave != nil {
+		r.beforeSave()
+		r.beforeSave = nil
+	}
 	if r.records == nil {
 		r.records = map[string]core.Record{}
 	}
 	for _, record := range records {
+		// As the real one: only the root of a record that exists changes.
+		if old, ok := r.records[record.ID]; ok {
+			old.Root = record.Root
+			record = old
+		}
 		r.records[record.ID] = record
 	}
 	return nil

@@ -84,6 +84,16 @@ func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout)
 	return ensureID(instanceFile(checkout))
 }
 
+// Forget removes both IDs from the checkout.
+func (r *Repository) Forget(_ context.Context, checkout core.Checkout) error {
+	for _, path := range []string{projectFile(checkout), instanceFile(checkout)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove an ID: %w", err)
+		}
+	}
+	return nil
+}
+
 func readID(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -31,19 +31,28 @@ func WriteEnvBlock(content string, variables []EnvVar) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// RestoreEnvFile removes the block and brings back the commented lines.
+// RestoreEnvFile removes the block and brings back the commented lines. A
+// marker without its other half is left alone, with what follows it.
 func RestoreEnvFile(content string) string {
-	var out []string
-	inside := false
-	for _, line := range splitLines(content) {
-		switch {
-		case line == _blockBegin:
-			inside = true
-		case line == _blockEnd:
-			inside = false
-		case !inside:
+	lines := splitLines(content)
+	out := make([]string, 0, len(lines))
+	// begin is the line of a marker that is waiting for its end, or -1.
+	begin := -1
+	for i, line := range lines {
+		switch marker := strings.TrimSuffix(line, "\r"); {
+		case marker == _blockBegin:
+			if begin >= 0 {
+				out = append(out, lines[begin:i]...)
+			}
+			begin = i
+		case marker == _blockEnd && begin >= 0:
+			begin = -1
+		case begin < 0:
 			out = append(out, strings.TrimPrefix(line, _wasPrefix))
 		}
+	}
+	if begin >= 0 {
+		out = append(out, lines[begin:]...)
 	}
 	if len(out) == 0 {
 		return ""

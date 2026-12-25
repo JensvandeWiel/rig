@@ -4,7 +4,8 @@
 package e2e_test
 
 import (
-	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,22 +80,17 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out, errOut bytes.Buffer
-	code, err := runner.Run(t.Context(), execx.Command{
-		Args:   []string{"sh", "-eu", script},
-		Env:    envbuild.Merge(os.Environ(), env),
-		Stdout: &out,
-		Stderr: &errOut,
-	})
-	if err != nil || code != 0 {
-		t.Fatalf("exit %d, %v\n%s", code, err, &errOut)
+	args := append([]string{"-i"}, envbuild.Merge(os.Environ(), env)...)
+	out, err := runner.Output(t.Context(), "", "env", append(args, "sh", "-eu", script)...)
+	if err != nil {
+		t.Fatal(err)
 	}
 	want, err := os.ReadFile(filepath.Join("testdata", "versions.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != string(want) {
-		t.Errorf("versions:\n%s\nwant:\n%s", &out, want)
+	if string(out) != string(want) {
+		t.Errorf("versions:\n%s\nwant:\n%s", out, want)
 	}
 	// The versions must come from the toolchain, not from the machine.
 	for _, tool := range []string{"php", "composer", "node", "bun", "psql", "valkey-server"} {
@@ -105,5 +101,59 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 		if !found {
 			t.Errorf("%s is not part of the toolchain", tool)
 		}
+	}
+}
+
+// A project's own flake builds the toolchain of its rig.lock through
+// lib.mkToolchain. It must be the same one rig uses.
+func TestMkToolchainGivesTheLockedPackages(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockFile := filepath.Join(repo, "e2e", "testdata", "shop", "rig.lock")
+	data, err := os.ReadFile(lockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := config.Codec{}.DecodeLock(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expression := fmt.Sprintf(`map (p: p.outPath) ((builtins.getFlake "path:%s").lib.mkToolchain `+
+		`{ lockFile = %s; system = builtins.currentSystem; })`, repo, lockFile)
+	runner := execx.Runner{}
+	system, err := runner.Output(
+		t.Context(),
+		"",
+		"nix",
+		"eval",
+		"--impure",
+		"--raw",
+		"--expr",
+		"builtins.currentSystem",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runner.Output(t.Context(), "", "nix", "eval", "--impure", "--json", "--no-write-lock-file",
+		"--expr", expression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err = json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	packages := lock.Providers["nix"].Systems[string(system)]
+	want := make([]string, 0, len(packages))
+	for _, pkg := range packages {
+		want = append(want, pkg.StorePath)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("packages %v, want %v", got, want)
 	}
 }

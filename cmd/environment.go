@@ -8,7 +8,6 @@ import (
 
 	"github.com/JensvandeWiel/rig/internal/core"
 	"github.com/JensvandeWiel/rig/internal/envbuild"
-	"github.com/JensvandeWiel/rig/internal/execx"
 )
 
 func (c *cli) envCommand() *cobra.Command {
@@ -61,20 +60,7 @@ func (c *cli) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	code, err := c.opts.Runner.Run(cmd.Context(), execx.Command{
-		Args:   args,
-		Env:    envbuild.Merge(c.opts.Environ, env),
-		Stdin:  c.opts.Stdin,
-		Stdout: c.opts.Stdout,
-		Stderr: c.opts.Stderr,
-	})
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return exitError(code)
-	}
-	return nil
+	return c.opts.Runner.Exec(cmd.Context(), args, envbuild.Merge(c.opts.Environ, env))
 }
 
 func (c *cli) execCommand() *cobra.Command {

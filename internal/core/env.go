@@ -94,16 +94,47 @@ func (a *App) variables(ctx context.Context, p *Project) ([]EnvVar, error) {
 	if err != nil || !ok {
 		return out, err
 	}
-	for _, name := range portNames(p.Config) {
-		if port := instance.Ports[name]; port != 0 {
-			out = append(out, EnvVar{Name: name, Value: strconv.Itoa(port), Source: SourceRig})
+	if lacks := lacking(p.Config, instance); len(lacks) > 0 {
+		return nil, &Error{
+			Code:    CodeUsage,
+			Message: "this checkout has no " + strings.Join(lacks, ", ") + " yet, which " + ConfigFile + " now needs",
+			Next:    "run `rig up`",
 		}
+	}
+	for _, name := range portNames(p.Config) {
+		out = append(out, EnvVar{Name: name, Value: strconv.Itoa(instance.Ports[name]), Source: SourceRig})
 	}
 	out = append(out, p.Framework.Env(p.Config, instance)...)
 	for _, runtime := range p.Runtimes {
 		out = append(out, runtime.Env(p.Config, instance)...)
 	}
 	return out, nil
+}
+
+// lacking lists what the configuration needs and the instance was not given,
+// because the configuration changed after it was provisioned.
+func lacking(cfg Config, instance Instance) []string {
+	ports := portNames(cfg)
+	var secrets, out []string
+	if kind, ok := databaseServer(cfg); ok {
+		ports = append(ports, kind.String())
+		secrets = append(secrets, RoleDev, RoleTest, RoleRead)
+	}
+	if _, ok := cfg.Services[ServiceValkey]; ok {
+		ports = append(ports, ServiceValkey.String())
+		secrets = append(secrets, SecretValkey)
+	}
+	for _, name := range ports {
+		if instance.Ports[name] == 0 {
+			out = append(out, "port for "+name)
+		}
+	}
+	for _, name := range secrets {
+		if instance.Secrets[name] == "" {
+			out = append(out, "password for "+name)
+		}
+	}
+	return out
 }
 
 // instance reads the provisioned instance of the checkout; false when there is

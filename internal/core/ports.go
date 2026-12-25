@@ -121,6 +121,8 @@ type Repository interface {
 	InstanceID(ctx context.Context, checkout Checkout) (string, error)
 	// EnsureInstanceID returns the ID, creating it first when needed.
 	EnsureInstanceID(ctx context.Context, checkout Checkout) (string, error)
+	// Forget removes both IDs from the checkout.
+	Forget(ctx context.Context, checkout Checkout) error
 }
 
 // Approval is configuration a human accepted.

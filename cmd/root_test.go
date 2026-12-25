@@ -30,11 +30,11 @@ func (fakeProvider) Environment(context.Context, core.ProviderLock) (core.Enviro
 	return core.Environment{Path: []string{"/toolchain"}}, nil
 }
 
-type fakeRunner struct{ command execx.Command }
+type fakeRunner struct{ args, env []string }
 
-func (r *fakeRunner) Run(_ context.Context, command execx.Command) (int, error) {
-	r.command = command
-	return 7, nil
+func (r *fakeRunner) Exec(_ context.Context, args, env []string) error {
+	r.args, r.env = args, env
+	return nil
 }
 
 type session struct {
@@ -112,11 +112,11 @@ func TestFromInitToExec(t *testing.T) {
 		t.Errorf("exported before approval: %q", &s.stdout)
 	}
 	s.expect(t, 0, "y\n", "approve")
-	s.expect(t, 7, "", "exec", "php", "-v", "--json")
-	if got := strings.Join(s.runner.command.Args, " "); got != "php -v --json" {
+	s.expect(t, 0, "", "exec", "php", "-v", "--json")
+	if got := strings.Join(s.runner.args, " "); got != "php -v --json" {
 		t.Errorf("ran %q", got)
 	}
-	if got := strings.Join(s.runner.command.Env, " "); got != "PATH=/toolchain:/usr/bin" {
+	if got := strings.Join(s.runner.env, " "); got != "PATH=/toolchain:/usr/bin" {
 		t.Errorf("environment %q", got)
 	}
 	s.expect(t, 0, "", "env", "--export", "zsh")

@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JensvandeWiel/rig/internal/core"
-	"github.com/JensvandeWiel/rig/internal/execx"
 )
 
 // The exit codes.
@@ -21,9 +20,9 @@ const (
 	_exitApproval = 3
 )
 
-// Runner runs a command in the foreground and returns its exit code.
+// Runner replaces rig with a command. It returns only when that fails.
 type Runner interface {
-	Run(ctx context.Context, command execx.Command) (int, error)
+	Exec(ctx context.Context, args, env []string) error
 }
 
 // Options is what the commands work with.
@@ -41,11 +40,6 @@ type Options struct {
 	Interactive func() bool
 }
 
-// exitError passes on the exit code of a command rig ran.
-type exitError int
-
-func (s exitError) Error() string { return fmt.Sprintf("the command exited with %d", int(s)) }
-
 type cli struct {
 	opts Options
 	json bool
@@ -60,9 +54,6 @@ func Run(ctx context.Context, opts Options, args []string) int {
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return 0
-	}
-	if status, ok := errors.AsType[exitError](err); ok {
-		return int(status)
 	}
 	// What fails before a command runs is a mistake in how it was called.
 	if !ran && core.CodeOf(err) == "" {

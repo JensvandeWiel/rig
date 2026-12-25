@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"database/sql"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -111,5 +112,65 @@ func TestRecords(t *testing.T) {
 	names, err := r.ProjectNames(t.Context())
 	if err != nil || len(names) != 1 {
 		t.Errorf("names %v %v", names, err)
+	}
+}
+
+// A registry of an older rig lacks tables that reading needs.
+func TestReadingUpgradesAnOlderRegistry(t *testing.T) {
+	t.Parallel()
+	first, err := os.ReadFile(filepath.Join("migrations", "0001_approvals.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{
+		"the first version":       string(first) + "PRAGMA user_version = 1;",
+		"an interrupted creation": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := registry.New(olderRegistry(t, script))
+			if _, found, readErr := r.Record(t.Context(), "i"); readErr != nil || found {
+				t.Errorf("found=%t, %v", found, readErr)
+			}
+			if _, readErr := r.Approved(t.Context(), "p", "h"); readErr != nil {
+				t.Error(readErr)
+			}
+		})
+	}
+}
+
+// olderRegistry makes a database with script, or an empty file without one.
+func olderRegistry(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "registry.db")
+	if script == "" {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := db.ExecContext(t.Context(), script)
+	if closeErr := db.Close(); execErr != nil || closeErr != nil {
+		t.Fatal(execErr, closeErr)
+	}
+	return path
+}
+
+// Provisioning again saves what is there already.
+func TestSavingTheSameTwice(t *testing.T) {
+	t.Parallel()
+	r := registry.New(filepath.Join(t.TempDir(), "registry.db"))
+	records := []core.Record{
+		{ID: "p", Name: "shop", Ports: map[string]int{"postgres-18": 20000}, Secrets: map[string]string{"a": "b"}},
+		{ID: "i", Project: "p", Root: "/a", Ports: map[string]int{"PORT_WEB": 20001}},
+	}
+	for range 2 {
+		if err := r.Save(t.Context(), records...); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

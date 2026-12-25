@@ -29,7 +29,8 @@ const (
 )
 
 // Registry implements [core.Registry]. It opens the database for each call, so
-// there is nothing to close, and reading never creates or changes it.
+// there is nothing to close. Reading never creates the database, and changes it
+// only to bring an older one up to date.
 type Registry struct {
 	path string
 }
@@ -104,11 +105,47 @@ func (r *Registry) RecordEnvrc(ctx context.Context, projectID, hash string) erro
 }
 
 // read runs query on a read-only database. Without a database it does nothing.
+// A database of an older rig, which may lack a table, is upgraded first.
 func (r *Registry) read(ctx context.Context, query func(*sql.DB) error) error {
 	if _, err := os.Stat(r.path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	current := false
+	err := r.with(ctx, "ro", func(db *sql.DB) error {
+		pending, err := pendingMigrations(ctx, db)
+		if err != nil || len(pending) > 0 {
+			return err
+		}
+		current = true
+		return query(db)
+	})
+	if err != nil || current {
+		return err
+	}
+	if err = r.write(ctx, func(*sql.DB) error { return nil }); err != nil {
+		return err
+	}
 	return r.with(ctx, "ro", query)
+}
+
+// pendingMigrations returns the migrations the database does not have yet. The
+// number of those it has is kept in its user_version.
+func pendingMigrations(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+},
+) ([]string, error) {
+	names, err := fs.Glob(_migrations, "migrations/*.sql")
+	if err != nil {
+		return nil, fmt.Errorf("list migrations: %w", err)
+	}
+	var version int
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return nil, fmt.Errorf("read the schema version: %w", err)
+	}
+	if version > len(names) {
+		return nil, errors.New("the registry was written by a newer rig")
+	}
+	return names[version:], nil
 }
 
 func (r *Registry) write(ctx context.Context, change func(*sql.DB) error) error {
@@ -163,27 +200,23 @@ func (r *Registry) with(ctx context.Context, mode string, use func(*sql.DB) erro
 	return nil
 }
 
-// migrate applies the numbered migrations the database does not have yet. The
-// number is kept in the database's user_version.
+// migrate applies the numbered migrations the database does not have yet.
 func migrate(ctx context.Context, db *sql.DB) error {
-	names, err := fs.Glob(_migrations, "migrations/*.sql")
-	if err != nil {
-		return fmt.Errorf("list migrations: %w", err)
-	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin the migration: %w", err)
 	}
 	// After a commit this does nothing.
 	defer func() { _ = tx.Rollback() }()
+	pending, err := pendingMigrations(ctx, tx)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
 	var version int
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read the schema version: %w", err)
 	}
-	if version > len(names) {
-		return errors.New("the registry was written by a newer rig")
-	}
-	for _, name := range names[version:] {
+	for _, name := range pending {
 		script, readErr := _migrations.ReadFile(name)
 		if readErr != nil {
 			return fmt.Errorf("read %s: %w", name, readErr)
@@ -193,7 +226,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	// PRAGMA takes no parameters. The number is ours.
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(names))); err != nil {
+	if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+len(pending))); err != nil {
 		return fmt.Errorf("store the schema version: %w", err)
 	}
 	if err = tx.Commit(); err != nil {

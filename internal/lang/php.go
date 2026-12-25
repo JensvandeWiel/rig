@@ -2,9 +2,11 @@ package lang
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -17,6 +19,8 @@ const (
 	// _seriesParts is how many parts name a PHP series.
 	_seriesParts = 2
 )
+
+var _iniKey = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.]*$`)
 
 // PHP is the PHP runtime.
 type PHP struct{}
@@ -51,7 +55,7 @@ func protectedINI(key string) bool {
 		"open_basedir", "curl.cainfo", "openssl.cafile", "openssl.capath", "sendmail_path",
 		"disable_functions", "disable_classes", "ffi.enable", "ffi.preload", "opcache.preload",
 		"opcache.preload_user", "include_path", "error_log", "session.save_path", "sys_temp_dir",
-		"upload_tmp_dir",
+		"upload_tmp_dir", "mail.force_extra_parameters", "mail.log", "opcache.file_cache",
 	}
 	return slices.Contains(protected, strings.ToLower(strings.TrimSpace(key)))
 }
@@ -65,6 +69,13 @@ func validateINI(value any) error {
 		return core.ConfigErrorf("php.ini must be a table")
 	}
 	for key, setting := range ini {
+		// Keys and values become lines of php.ini, so neither may add one.
+		if !_iniKey.MatchString(key) {
+			return core.ConfigErrorf("php.ini: %q is not a setting", key)
+		}
+		if text, isText := setting.(string); isText && strings.ContainsFunc(text, unicode.IsControl) {
+			return core.ConfigErrorf("php.ini.%s must be a single line", key)
+		}
 		if protectedINI(key) {
 			return core.ConfigErrorf("php.ini may not set %q, it belongs to rig", key)
 		}

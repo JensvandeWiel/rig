@@ -13,13 +13,12 @@ import (
 
 // The files of a project that rig reads and writes.
 const (
-	ConfigFile    = "rig.toml"
-	LockFile      = "rig.lock"
-	LocalFile     = "rig.local.toml"
-	_envrcFile    = ".envrc"
-	_ignoreFile   = ".gitignore"
-	_projectPerm  = 0o644
-	_scriptRunner = "js"
+	ConfigFile   = "rig.toml"
+	LockFile     = "rig.lock"
+	LocalFile    = "rig.local.toml"
+	_envrcFile   = ".envrc"
+	_ignoreFile  = ".gitignore"
+	_projectPerm = 0o644
 )
 
 // Deps are the adapters an [App] works with.

@@ -156,6 +156,9 @@ func (a *App) Provision(ctx context.Context, dir string) (Instance, error) {
 			Next:    "use the main checkout",
 		}
 	}
+	if err = a.separateCopy(ctx, project); err != nil {
+		return Instance{}, err
+	}
 	projectID, err := a.deps.Repository.ProjectID(ctx, project.Checkout)
 	if err != nil {
 		return Instance{}, fmt.Errorf("read the project ID: %w", err)
@@ -171,7 +174,51 @@ func (a *App) Provision(ctx context.Context, dir string) (Instance, error) {
 	if err = a.deps.Registry.Save(ctx, records[0], records[1]); err != nil {
 		return Instance{}, fmt.Errorf("store the instance: %w", err)
 	}
-	return instanceOf(project.Config, records[0], records[1]), nil
+	// Read it back: when another rig stored it first, its values stand.
+	instance, ok, err := a.instance(ctx, project)
+	if err == nil && !ok {
+		err = errors.New("the instance was not stored")
+	}
+	return instance, err
+}
+
+// separateCopy gives a copy of a checkout that still exists IDs of its own, so
+// that the two share no database, port or password. A checkout that was moved
+// keeps its IDs.
+func (a *App) separateCopy(ctx context.Context, p *Project) error {
+	id, err := a.deps.Repository.InstanceID(ctx, p.Checkout)
+	if err != nil {
+		return fmt.Errorf("read the instance ID: %w", err)
+	}
+	if id == "" {
+		return nil
+	}
+	record, found, err := a.deps.Registry.Record(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read the registry: %w", err)
+	}
+	if !found || record.Root == p.Checkout.Root {
+		return nil
+	}
+	original, err := a.deps.Repository.Find(ctx, record.Root)
+	if CodeOf(err) == CodeNotProject || (err == nil && original.Root != record.Root) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look for the original checkout: %w", err)
+	}
+	theirs, err := a.deps.Repository.InstanceID(ctx, original)
+	if err != nil {
+		return fmt.Errorf("read the instance ID: %w", err)
+	}
+	if theirs != id {
+		return nil
+	}
+	if err = a.deps.Repository.Forget(ctx, p.Checkout); err != nil {
+		return fmt.Errorf("separate the copy: %w", err)
+	}
+	// What is about to be approved for the copy was just found approved.
+	return a.Approve(ctx, Review{project: p})
 }
 
 // records returns the project's and the instance's record, with everything the

@@ -76,7 +76,7 @@ func (a *App) writeConfig(ctx context.Context, root string) error {
 		if err = runtime.Configure(ctx, root, &cfg); err != nil {
 			return fmt.Errorf("detect the %s settings: %w", runtime.Name(), err)
 		}
-		if runner, ok := runtime.(ScriptRunner); ok && runtime.Name() == _scriptRunner {
+		if runner, ok := runtime.(ScriptRunner); ok {
 			scripts = runner
 		}
 	}

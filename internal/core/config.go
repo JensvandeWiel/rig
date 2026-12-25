@@ -199,6 +199,16 @@ func validateEnv(cfg Config) error {
 }
 
 func validateWorktree(cfg Config) error {
+	// Until there are allowed roots, a worktree lies next to the main checkout.
+	if dir := cfg.Worktree.Dir; dir != "" {
+		name, sibling := strings.CutPrefix(filepath.Clean(dir), "../")
+		if !sibling || name == ".." || strings.Contains(name, "/") {
+			return ConfigErrorf(
+				"worktree.dir: %q must name a folder next to the project, such as \"../{project}-{slug}\"",
+				dir,
+			)
+		}
+	}
 	for _, path := range cfg.Worktree.Copy {
 		if !filepath.IsLocal(path) {
 			return ConfigErrorf("worktree.copy: %q must stay inside the project", path)
