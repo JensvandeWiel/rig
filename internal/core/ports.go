@@ -54,6 +54,8 @@ type Framework interface {
 	ManagedEnv() []string
 	// Env is what the framework sets for an instance.
 	Env(cfg Config, instance Instance) []EnvVar
+	// LogSources lists the log files the application writes itself.
+	LogSources(instance Instance) []LogSource
 }
 
 // Input is a pinned source a provider builds from.

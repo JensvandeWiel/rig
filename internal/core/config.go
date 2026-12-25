@@ -112,6 +112,7 @@ type Config struct {
 
 var (
 	_namePattern      = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	_processPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	_versionPattern   = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 	_extensionPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	_envNamePattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -134,6 +135,12 @@ func ValidateConfig(cfg Config, framework Framework, runtimes []Runtime) error {
 	}
 	if framework.Name() != cfg.Framework {
 		return ConfigErrorf("unknown framework %q", cfg.Framework)
+	}
+	for name := range cfg.Processes {
+		// A name becomes a file name of the logs.
+		if !_processPattern.MatchString(name) {
+			return ConfigErrorf("processes: %q must match %s", name, _processPattern)
+		}
 	}
 	for _, check := range []func(Config) error{validateServices, validateEnv, validateWorktree} {
 		if err := check(cfg); err != nil {

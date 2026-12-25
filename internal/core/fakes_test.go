@@ -207,6 +207,8 @@ func (fakeFramework) Env(_ core.Config, instance core.Instance) []core.EnvVar {
 	return []core.EnvVar{{Name: "DB_DATABASE", Value: instance.Database(), Source: "web"}}
 }
 
+func (fakeFramework) LogSources(core.Instance) []core.LogSource { return nil }
+
 type world struct {
 	app        *core.App
 	provider   *fakeProvider

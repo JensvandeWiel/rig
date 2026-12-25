@@ -79,6 +79,11 @@ func (l Laravel) Env(cfg core.Config, instance core.Instance) []core.EnvVar {
 	return out
 }
 
+// LogSources implements [core.Framework].
+func (l Laravel) LogSources(instance core.Instance) []core.LogSource {
+	return []core.LogSource{{Name: l.Name(), Path: filepath.Join(instance.Root, "storage", "logs", "laravel.log")}}
+}
+
 // Detect implements [core.Framework].
 func (Laravel) Detect(_ context.Context, dir string) (bool, error) {
 	artisan, err := readOptional(dir, "artisan")

@@ -250,3 +250,15 @@ func TestWorktreeDirStaysNextToTheProject(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessNamesMustNameALog(t *testing.T) {
+	t.Parallel()
+	for name, ok := range map[string]bool{"queue-high_2": true, "../x": false, ".hidden": false, "A b": false} {
+		cfg := valid()
+		cfg.Processes = map[string]string{name: "x"}
+		err := core.ValidateConfig(cfg, fakeFramework{}, []core.Runtime{fakeRuntime{}})
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
