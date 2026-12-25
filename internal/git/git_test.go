@@ -135,6 +135,35 @@ func TestSeparateCopy(t *testing.T) {
 	}
 }
 
+// Approving again after a move is enough for a later copy to be seen.
+func TestACopyOfAMovedCheckout(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "shop")
+	runner := execx.Runner{}
+	if _, err := runner.Output(t.Context(), "", "git", "init", "-q", dir); err != nil {
+		t.Fatal(err)
+	}
+	repository := git.New(runner)
+	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, dir)); err != nil {
+		t.Fatal(err)
+	}
+	moved, copied := dir+"-moved", dir+"-copy"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, moved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(copied, os.DirFS(moved)); err != nil {
+		t.Fatal(err)
+	}
+	// The copy asking for its ID does not make it the home of it.
+	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, copied)); err != nil {
+		t.Fatal(err)
+	}
+	separate(t, repository, find(t, repository, copied), true)
+}
+
 func find(t *testing.T, repository *git.Repository, dir string) core.Checkout {
 	t.Helper()
 	checkout, err := repository.Find(t.Context(), dir)

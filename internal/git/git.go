@@ -77,11 +77,24 @@ func (r *Repository) EnsureProjectID(_ context.Context, checkout core.Checkout) 
 	if err != nil {
 		return "", err
 	}
+	return id, keepHome(checkout)
+}
+
+// keepHome notes where the IDs are, unless the noted place still holds them too:
+// then this is a copy, which SeparateCopy tells apart. Rewriting after a move
+// lets a later copy of the moved checkout be seen.
+func keepHome(checkout core.Checkout) error {
 	noted, err := readID(homeFile(checkout.CommonDir))
-	if err == nil && noted == "" {
-		err = noteHome(checkout)
+	if err != nil || noted == checkout.CommonDir {
+		return err
 	}
-	return id, err
+	if noted != "" {
+		shared, sharedErr := sharesID(noted, checkout.CommonDir)
+		if sharedErr != nil || shared {
+			return sharedErr
+		}
+	}
+	return noteHome(checkout)
 }
 
 // InstanceID returns the ID stored in the checkout's own git directory.
