@@ -58,3 +58,5 @@ jobs:
         run: make check
       - name: Vulnerability scans
         run: make vuln
+      - name: Same toolchain versions on every platform
+        run: nix develop --command go test -count=1 -tags platform ./e2e
