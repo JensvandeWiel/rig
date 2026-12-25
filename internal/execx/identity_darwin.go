@@ -3,6 +3,8 @@ package execx
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -28,13 +30,6 @@ func (Runner) Identity(pid int) (core.ProcessIdentity, bool, error) {
 	}
 	started := process.Proc.P_starttime
 	identity.Start = fmt.Sprintf("%d.%d", started.Sec, started.Usec)
-	identity.Session, err = unix.Getsid(pid)
-	if errors.Is(err, syscall.ESRCH) {
-		return identity, false, nil
-	}
-	if err != nil {
-		return identity, false, fmt.Errorf("read the session of process %d: %w", pid, err)
-	}
 	return identity, true, nil
 }
 
@@ -49,4 +44,19 @@ func (Runner) Members(pgid int) ([]int, error) {
 		out[i] = int(process.Proc.P_pid)
 	}
 	return out, nil
+}
+
+// HasEnv implements [core.Processes]. macOS hides the environment of its own
+// protected programs, such as /bin/sh, but not that of a toolchain's.
+func (Runner) HasEnv(pid int, entry string) (bool, error) {
+	// The arguments and the environment, each ended by a zero byte.
+	data, err := unix.SysctlRaw("kern.procargs2", pid)
+	// One that is gone, or is another user's, is none of rig's.
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the environment of process %d: %w", pid, err)
+	}
+	return slices.Contains(strings.Split(string(data), "\x00"), entry), nil
 }

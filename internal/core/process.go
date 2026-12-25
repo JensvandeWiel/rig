@@ -63,8 +63,6 @@ type ProcessIdentity struct {
 	Boot string
 	// Start is when the process started, in any stable form.
 	Start string
-	// Session is the ID of its session, which its whole group shares.
-	Session int
 }
 
 // ProcessRecord is a started process group, kept to be reaped when the daemon
@@ -73,6 +71,8 @@ type ProcessRecord struct {
 	Key      ProcessKey
 	PGID     int
 	Identity ProcessIdentity
+	// Token is in the environment of the leader, and so of what it starts.
+	Token string
 }
 
 // Process is a started process group.
@@ -99,6 +99,9 @@ type Processes interface {
 	SignalGroup(pgid int, signal syscall.Signal) error
 	// Members lists the processes of a group.
 	Members(pgid int) ([]int, error)
+	// HasEnv reports whether the environment a process was started with has
+	// entry. It is false when the environment cannot be read.
+	HasEnv(pid int, entry string) (bool, error)
 }
 
 // LogEntry is one line a process wrote.

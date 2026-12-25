@@ -338,15 +338,21 @@ func TestUnfollowKeepsTheLastLines(t *testing.T) {
 // What Reap may kill when the leader is gone, or is not the one rig started.
 func TestReapKillsOnlyWhatRigStarted(t *testing.T) {
 	t.Parallel()
-	const leaderGone, leaderRuns = "sleep 60 & echo $! > child; sleep 0.3", "echo $$ > child; exec sleep 60"
+	// The test binary stands for a tool of the toolchain: macOS hides the
+	// environment of its own programs.
+	const orphan = `"$SLEEPER" & echo $! > child; sleep 0.3`
+	const leader = `echo $$ > child; exec "$SLEEPER"`
 	tests := map[string]struct {
 		shell  string
-		change func(*core.ProcessIdentity)
+		change func(*core.ProcessRecord)
 		killed bool
 	}{
-		"orphans of rig":     {shell: leaderGone, change: func(*core.ProcessIdentity) {}, killed: true},
-		"another session":    {shell: leaderGone, change: func(id *core.ProcessIdentity) { id.Session++ }},
-		"a reused leader ID": {shell: leaderRuns, change: func(id *core.ProcessIdentity) { id.Start += "0" }},
+		"orphans of rig":    {shell: orphan, change: func(*core.ProcessRecord) {}, killed: true},
+		"a reused group ID": {shell: orphan, change: func(r *core.ProcessRecord) { r.Token = "another" }},
+		"a reused leader ID": {shell: leader, change: func(r *core.ProcessRecord) {
+			r.Identity.Start += "0"
+			r.Token = "another"
+		}},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -358,11 +364,12 @@ func TestReapKillsOnlyWhatRigStarted(t *testing.T) {
 
 // checkReap starts a group as an earlier daemon would have, changes what was
 // recorded of it, and reaps.
-func checkReap(t *testing.T, shell string, change func(*core.ProcessIdentity), killed bool) {
+func checkReap(t *testing.T, shell string, change func(*core.ProcessRecord), killed bool) {
 	t.Helper()
 	w := newWorld(t)
 	runner := execx.Runner{}
 	spec := w.spec("web", shell)
+	spec.Env = append(spec.Env, "SLEEPER="+os.Args[0], _sleeper+"=1", "RIG_PROCESS_MARK=recorded")
 	process, err := runner.Start(t.Context(), spec, io.Discard, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -390,8 +397,8 @@ func checkReap(t *testing.T, shell string, change func(*core.ProcessIdentity), k
 	if child != process.PID() {
 		eventually(t, "the leader to end", func() bool { return !running(process.PID()) })
 	}
-	change(&identity)
-	record := core.ProcessRecord{Key: spec.Key, PGID: process.PID(), Identity: identity}
+	record := core.ProcessRecord{Key: spec.Key, PGID: process.PID(), Identity: identity, Token: "recorded"}
+	change(&record)
 	if err = w.store.SaveProcess(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
@@ -407,4 +414,25 @@ func checkReap(t *testing.T, shell string, change func(*core.ProcessIdentity), k
 	if !running(child) {
 		t.Error("a process of someone else was killed")
 	}
+}
+
+// What a supervisor starts is found again by the token it was given.
+func TestStartedProcessesCarryTheirToken(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	spec := w.spec("web", `"$SLEEPER" & echo $! > child; wait`)
+	spec.Env = append(spec.Env, "SLEEPER="+os.Args[0], _sleeper+"=1")
+	if err := w.supervisor.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	child := w.pidFrom(t, "child")
+	records, err := w.store.ProcessRecords(t.Context())
+	if err != nil || len(records) != 1 || records[0].Token == "" {
+		t.Fatal(records, err)
+	}
+	// Once the child runs the binary, its environment can be read.
+	eventually(t, "the token", func() bool {
+		found, envErr := execx.Runner{}.HasEnv(child, "RIG_PROCESS_MARK="+records[0].Token)
+		return envErr == nil && found
+	})
 }

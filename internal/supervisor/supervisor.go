@@ -3,6 +3,8 @@ package supervisor
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +29,9 @@ const (
 	_groupPoll = 20 * time.Millisecond
 	// _streamRig marks lines that rig itself adds to a process's log.
 	_streamRig = "rig"
+	// _markVariable marks the environment of what rig starts.
+	_markVariable = "RIG_PROCESS_MARK="
+	_tokenBytes   = 16
 )
 
 // Store remembers started processes, to reap them after a crash.
@@ -232,33 +237,22 @@ func (s *Supervisor) ours(record core.ProcessRecord, now core.ProcessIdentity, a
 	if now.Boot != record.Identity.Boot {
 		return false, nil
 	}
-	if alive {
-		return now.Start == record.Identity.Start, nil
+	if alive && now.Start == record.Identity.Start {
+		return true, nil
 	}
-	return s.orphans(record)
-}
-
-// orphans reports whether what is left of a group without a leader is what rig
-// started. The ID of a group is not reused while it has members, but the group
-// may have ended and the ID gone to another. A daemon, which is what would leave
-// such a group behind, has a session of its own, and rig's children have rig's.
-func (s *Supervisor) orphans(record core.ProcessRecord) (bool, error) {
+	// The leader is gone, and its ID may have gone to another program since. A
+	// member with rig's token shows that the group is still the same.
 	members, err := s.opts.Processes.Members(record.PGID)
 	if err != nil {
 		return false, err
 	}
-	found := false
 	for _, pid := range members {
-		identity, alive, identityErr := s.opts.Processes.Identity(pid)
-		if identityErr != nil {
-			return false, identityErr
+		found, envErr := s.opts.Processes.HasEnv(pid, _markVariable+record.Token)
+		if envErr != nil || found {
+			return found, envErr
 		}
-		if alive && identity.Session != record.Identity.Session {
-			return false, nil
-		}
-		found = found || alive
 	}
-	return found, nil
+	return false, nil
 }
 
 func (s *Supervisor) worker(key core.ProcessKey) (*worker, bool) {
@@ -305,6 +299,11 @@ func (s *Supervisor) spawn(ctx context.Context, spec core.ProcessSpec) (core.Pro
 		{emit: s.emit(ctx, spec.Key, "stdout")},
 		{emit: s.emit(ctx, spec.Key, "stderr")},
 	}
+	raw := make([]byte, _tokenBytes)
+	// Read never fails, see the documentation of crypto/rand.
+	_, _ = rand.Read(raw)
+	token := hex.EncodeToString(raw)
+	spec.Env = append(slices.Clip(spec.Env), _markVariable+token)
 	// Canceling ctx stops the process gently, so it must not kill it at once.
 	process, err := s.opts.Processes.Start(context.WithoutCancel(ctx), spec, output[0], output[1])
 	if err != nil {
@@ -312,7 +311,9 @@ func (s *Supervisor) spawn(ctx context.Context, spec core.ProcessSpec) (core.Pro
 	}
 	identity, alive, err := s.opts.Processes.Identity(process.PID())
 	if err == nil && alive {
-		err = s.opts.Store.SaveProcess(ctx, core.ProcessRecord{Key: spec.Key, PGID: process.PID(), Identity: identity})
+		err = s.opts.Store.SaveProcess(ctx, core.ProcessRecord{
+			Key: spec.Key, PGID: process.PID(), Identity: identity, Token: token,
+		})
 	}
 	if err != nil {
 		// A process that cannot be reaped later must not run.

@@ -14,6 +14,10 @@ mkdir "$work/share"
 
 nix develop --command env CGO_ENABLED=0 go test -c -tags platform -o "$work/share/platform.test" ./e2e
 cp -r e2e/testdata e2e/nixos/guest.sh "$work/share/"
+# The test of lib.mkToolchain needs the repository itself.
+mkdir "$work/share/repo"
+git ls-files -z --cached --others --exclude-standard |
+  tar --null --files-from=- --create | tar --extract --directory="$work/share/repo"
 
 # The VM is built from the nixpkgs that this repository pins.
 nix build --impure --out-link "$work/vm" --expr \

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -77,24 +78,12 @@ func (r *Repository) EnsureProjectID(_ context.Context, checkout core.Checkout) 
 	if err != nil {
 		return "", err
 	}
-	return id, keepHome(checkout)
-}
-
-// keepHome notes where the IDs are, unless the noted place still holds them too:
-// then this is a copy, which SeparateCopy tells apart. Rewriting after a move
-// lets a later copy of the moved checkout be seen.
-func keepHome(checkout core.Checkout) error {
-	noted, err := readID(homeFile(checkout.CommonDir))
-	if err != nil || noted == checkout.CommonDir {
-		return err
+	now, copied, err := home(checkout)
+	// A copy is left as it is, for SeparateCopy to tell apart.
+	if err != nil || copied {
+		return id, err
 	}
-	if noted != "" {
-		shared, sharedErr := sharesID(noted, checkout.CommonDir)
-		if sharedErr != nil || shared {
-			return sharedErr
-		}
-	}
-	return noteHome(checkout)
+	return id, noteHome(checkout, now)
 }
 
 // InstanceID returns the ID stored in the checkout's own git directory.
@@ -107,20 +96,11 @@ func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout)
 	return ensureID(instanceFile(checkout))
 }
 
-// SeparateCopy removes the IDs from a checkout that was copied with them. Next
-// to the IDs rig notes where they are: when another place still holds the same
-// project ID, this one is a copy, and when none does, this one was moved.
+// SeparateCopy removes the IDs from a checkout that was copied with them.
 func (r *Repository) SeparateCopy(_ context.Context, checkout core.Checkout) (bool, error) {
-	noted, err := readID(homeFile(checkout.CommonDir))
-	if err != nil || noted == checkout.CommonDir {
+	now, copied, err := home(checkout)
+	if err != nil {
 		return false, err
-	}
-	copied := false
-	if noted != "" {
-		copied, err = sharesID(noted, checkout.CommonDir)
-		if err != nil {
-			return false, err
-		}
 	}
 	if copied {
 		for _, path := range []string{projectFile(checkout), instanceFile(checkout)} {
@@ -129,36 +109,42 @@ func (r *Repository) SeparateCopy(_ context.Context, checkout core.Checkout) (bo
 			}
 		}
 	}
-	return copied, noteHome(checkout)
+	return copied, noteHome(checkout, now)
 }
 
-// sharesID reports whether the git directory at other is another one than that
-// at this, with the same project ID.
-func sharesID(other, this string) (bool, error) {
-	theirs, err := readID(idFile(other))
-	if err != nil || theirs == "" {
-		return false, err
+// home compares the checkout with the note rig keeps beside its IDs: which
+// directory holds them, and where it was. A moved directory is still the same
+// one, and a copy is another, whether or not the original is still in its place.
+// One found at the noted path is taken to be the original, so that a restored
+// backup or a renumbered device changes nothing. A move to another file system
+// is a copy. It returns the note that fits the checkout.
+func home(checkout core.Checkout) (string, bool, error) {
+	dir := filepath.Dir(idFile(checkout.CommonDir))
+	if err := os.MkdirAll(dir, _dirPerm); err != nil {
+		return "", false, fmt.Errorf("note where the IDs are: %w", err)
 	}
-	ours, err := readID(idFile(this))
-	if err != nil || ours != theirs {
-		return false, err
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", false, fmt.Errorf("look at %s: %w", dir, err)
 	}
-	their, theirErr := os.Stat(idFile(other))
-	our, ourErr := os.Stat(idFile(this))
-	if err = errors.Join(theirErr, ourErr); err != nil {
-		return false, fmt.Errorf("compare two checkouts: %w", err)
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", false, fmt.Errorf("%s has no file identity", dir)
 	}
-	// One directory may be reached by two paths.
-	return !os.SameFile(their, our), nil
+	directory := fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+	now := directory + "\n" + checkout.CommonDir
+
+	noted, err := readID(homeFile(checkout.CommonDir))
+	if err != nil || noted == "" {
+		return now, false, err
+	}
+	was, path, _ := strings.Cut(noted, "\n")
+	return now, was != directory && path != checkout.CommonDir, nil
 }
 
-// noteHome records where the IDs of the project are.
-func noteHome(checkout core.Checkout) error {
-	path := homeFile(checkout.CommonDir)
-	if err := os.MkdirAll(filepath.Dir(path), _dirPerm); err != nil {
-		return fmt.Errorf("note where the IDs are: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(checkout.CommonDir+"\n"), _filePerm); err != nil {
+// noteHome writes the note of [home].
+func noteHome(checkout core.Checkout, note string) error {
+	if err := os.WriteFile(homeFile(checkout.CommonDir), []byte(note+"\n"), _filePerm); err != nil {
 		return fmt.Errorf("note where the IDs are: %w", err)
 	}
 	return nil

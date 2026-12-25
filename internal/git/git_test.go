@@ -135,9 +135,20 @@ func TestSeparateCopy(t *testing.T) {
 	}
 }
 
-// Approving again after a move is enough for a later copy to be seen.
+// No rig command runs between the move and the copy, so only the directory
+// itself tells the two apart, whichever is asked first.
 func TestACopyOfAMovedCheckout(t *testing.T) {
 	t.Parallel()
+	for name, copyFirst := range map[string]bool{"the copy first": true, "the moved one first": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkMoveThenCopy(t, copyFirst)
+		})
+	}
+}
+
+func checkMoveThenCopy(t *testing.T, copyFirst bool) {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "shop")
 	runner := execx.Runner{}
 	if _, err := runner.Output(t.Context(), "", "git", "init", "-q", dir); err != nil {
@@ -151,16 +162,15 @@ func TestACopyOfAMovedCheckout(t *testing.T) {
 	if err := os.Rename(dir, moved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, moved)); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.CopyFS(copied, os.DirFS(moved)); err != nil {
 		t.Fatal(err)
 	}
-	// The copy asking for its ID does not make it the home of it.
-	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, copied)); err != nil {
-		t.Fatal(err)
+	if copyFirst {
+		separate(t, repository, find(t, repository, copied), true)
+		separate(t, repository, find(t, repository, moved), false)
+		return
 	}
+	separate(t, repository, find(t, repository, moved), false)
 	separate(t, repository, find(t, repository, copied), true)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,9 +17,8 @@ import (
 // The fields of /proc/<pid>/stat that rig reads, counted from the one after the
 // command name, which may itself hold spaces.
 const (
-	_groupField   = 2
-	_sessionField = 3
-	_startField   = 19
+	_groupField = 2
+	_startField = 19
 )
 
 // Identity implements [core.Processes].
@@ -33,10 +33,6 @@ func (Runner) Identity(pid int) (core.ProcessIdentity, bool, error) {
 		return identity, false, err
 	}
 	identity.Start = fields[_startField]
-	identity.Session, err = strconv.Atoi(fields[_sessionField])
-	if err != nil {
-		return identity, false, fmt.Errorf("read the session of process %d: %w", pid, err)
-	}
 	return identity, true, nil
 }
 
@@ -59,6 +55,19 @@ func (Runner) Members(pgid int) ([]int, error) {
 		}
 	}
 	return out, nil
+}
+
+// HasEnv implements [core.Processes].
+func (Runner) HasEnv(pid int, entry string) (bool, error) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	// One that is gone, or is another user's, is none of rig's.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the environment of process %d: %w", pid, err)
+	}
+	return slices.Contains(strings.Split(string(data), "\x00"), entry), nil
 }
 
 // stat returns the fields of a process after its name; false when there is no

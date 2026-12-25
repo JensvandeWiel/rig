@@ -4,10 +4,9 @@
 package e2e_test
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,13 +109,10 @@ func TestSameVersionsOnEveryPlatform(t *testing.T) {
 // lib.mkToolchain. It must be the same one rig uses.
 func TestMkToolchainGivesTheLockedPackages(t *testing.T) {
 	t.Parallel()
-	repo, err := filepath.Abs("..")
+	// The NixOS VM runs the compiled test with a copy of the repository.
+	repo, err := filepath.Abs(cmp.Or(os.Getenv("RIG_REPO"), ".."))
 	if err != nil {
 		t.Fatal(err)
-	}
-	// The NixOS VM gets the compiled test and its data, not the repository.
-	if _, err = os.Stat(filepath.Join(repo, "go.mod")); errors.Is(err, fs.ErrNotExist) {
-		t.Skip("not run from the repository")
 	}
 	lockFile := filepath.Join(repo, "e2e", "testdata", "shop", "rig.lock")
 	data, err := os.ReadFile(lockFile)

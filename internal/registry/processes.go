@@ -11,10 +11,10 @@ import (
 func (r *Registry) SaveProcess(ctx context.Context, record core.ProcessRecord) error {
 	return r.write(ctx, func(db *sql.DB) error {
 		_, err := db.ExecContext(ctx,
-			`INSERT OR REPLACE INTO processes (instance, name, pgid, boot, start, session)
+			`INSERT OR REPLACE INTO processes (instance, name, pgid, boot, start, token)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			record.Key.Instance, record.Key.Name, record.PGID, record.Identity.Boot, record.Identity.Start,
-			record.Identity.Session)
+			record.Token)
 		return err
 	})
 }
@@ -35,10 +35,10 @@ func (r *Registry) ProcessRecords(ctx context.Context) ([]core.ProcessRecord, er
 		return each(ctx, db, func(rows *sql.Rows) error {
 			var p core.ProcessRecord
 			scanErr := rows.Scan(&p.Key.Instance, &p.Key.Name, &p.PGID, &p.Identity.Boot, &p.Identity.Start,
-				&p.Identity.Session)
+				&p.Token)
 			out = append(out, p)
 			return scanErr
-		}, "SELECT instance, name, pgid, boot, start, session FROM processes ORDER BY instance, name")
+		}, "SELECT instance, name, pgid, boot, start, token FROM processes ORDER BY instance, name")
 	})
 	return out, err
 }
