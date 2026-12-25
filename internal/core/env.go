@@ -83,6 +83,10 @@ func (a *App) Environment(ctx context.Context, dir string) (Resolved, error) {
 	// Also in off mode: what a shell inherited under these names may belong to
 	// another checkout, and would win over .env.
 	resolved.Managed = managedNames(project.Framework, project.Runtimes)
+	// What rig.toml sets wins over the shell, also where .env is what says it.
+	if resolved.Mode != EnvOff {
+		resolved.Managed = append(resolved.Managed, slices.Sorted(maps.Keys(project.Config.Env.Vars))...)
+	}
 	if err = a.guard(ctx, project, &resolved); err != nil {
 		return Resolved{}, err
 	}

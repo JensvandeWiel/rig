@@ -46,3 +46,12 @@ func TestExport(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestCleanKeepsNoSecrets(t *testing.T) {
+	t.Parallel()
+	kept := []string{"HOME=/h", "LC_CTYPE=UTF-8", "TZ=UTC", "https_proxy=http://proxy"}
+	got := envbuild.Clean(append([]string{"API_TOKEN=x", "TMPDIR=/t", "DB_PASSWORD=x"}, kept...))
+	if !slices.Equal(got, kept) {
+		t.Errorf("got %q", got)
+	}
+}

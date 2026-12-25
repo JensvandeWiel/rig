@@ -145,3 +145,32 @@ func TestUpAndTheEnvFile(t *testing.T) {
 		t.Errorf("left behind %q", got)
 	}
 }
+
+// A SQLite file goes where the checkout goes, so a copy is not seeded again.
+func TestUpSeedsASQLiteFileOnce(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.expect(t, 0, "", "init")
+	s.expect(t, 0, "y\n", "approve")
+	seeds := func() bool { return slices.Contains(s.up(t), "php artisan migrate --seed") }
+	if !seeds() {
+		t.Error("a new file was not seeded")
+	}
+	copied := s.options.Dir + "-copy"
+	if err := os.CopyFS(copied, os.DirFS(s.options.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	original := s.options.Dir
+	s.options.Dir = copied
+	s.expect(t, 0, "y\n", "approve")
+	if seeds() {
+		t.Error("the copy was seeded again")
+	}
+	s.options.Dir = original
+	if err := os.Remove(filepath.Join(original, "database", "database.sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	if !seeds() {
+		t.Error("a file made anew was not seeded")
+	}
+}

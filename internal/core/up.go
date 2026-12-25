@@ -113,6 +113,8 @@ type up struct {
 	env      Resolved
 	// done maps the name of a step to what it last ran with.
 	done map[string]string
+	// madeSQLite says that the database file was not there.
+	madeSQLite bool
 }
 
 // Up gives the checkout around dir its names, databases and dependencies, and
@@ -246,7 +248,8 @@ func (u *up) envFile(setup Setup) error {
 	case strings.Contains(changed, _blockBegin):
 		changed = RestoreEnvFile(changed)
 	}
-	if !created && changed == string(content) {
+	// In file mode it is written again, so that nobody else can read it.
+	if !created && changed == string(content) && u.env.Mode != EnvFile {
 		return nil
 	}
 	return writeSecretFile(root, setup.EnvFile, []byte(changed))
@@ -313,10 +316,9 @@ func (u *up) startServices(ctx context.Context) error {
 	if _, ok := databaseServer(u.project.Config); ok || u.app.deps.CreateSQLite == nil {
 		return nil
 	}
-	if _, err := u.app.deps.CreateSQLite(u.project.Checkout.Root); err != nil {
-		return err
-	}
-	return nil
+	var err error
+	u.madeSQLite, err = u.app.deps.CreateSQLite(u.project.Checkout.Root)
+	return err
 }
 
 func (u *up) startService(ctx context.Context, s server) error {
@@ -451,7 +453,7 @@ func (u *up) migrate(ctx context.Context, setup Setup) error {
 		return err
 	}
 	args := setup.Migrate
-	if u.done[seed.Name] != key {
+	if u.unseeded(key) {
 		args = slices.Concat(args, setup.SeedArgs)
 	}
 	u.opts.Notify("Running " + strings.Join(args, " ") + " ...")
@@ -459,6 +461,16 @@ func (u *up) migrate(ctx context.Context, setup Setup) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return u.record(seed.Name, key)
+}
+
+// unseeded reports whether the database still has to be seeded. A server has a
+// new one for new names or passwords. A SQLite file travels with a copy of the
+// checkout, with its data.
+func (u *up) unseeded(key string) bool {
+	if _, server := databaseServer(u.project.Config); server {
+		return u.done[_seedStep] != key
+	}
+	return u.madeSQLite || u.done[_seedStep] == ""
 }
 
 func (u *up) startProcesses(ctx context.Context) error {

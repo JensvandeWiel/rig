@@ -54,6 +54,11 @@ func TestProvisioningIsStable(t *testing.T) {
 	if after["DB_DATABASE"] != "my_shop from web" || !strings.HasSuffix(after["PORT_WEB"], " from rig") {
 		t.Errorf("after provisioning: %v", after)
 	}
+	// A shell's own value of a variable of rig.toml is taken away.
+	env, err := w.app.Environment(t.Context(), w.root)
+	if err != nil || !core.MatchesManaged(env.Managed, "FEATURE") {
+		t.Errorf("managed %q, %v", env.Managed, err)
+	}
 }
 
 func TestAWorktreeIsNotProvisioned(t *testing.T) {
