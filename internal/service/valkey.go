@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,7 +31,7 @@ func (Valkey) Kind() core.ServiceKind { return core.ServiceValkey }
 // listens and writes, who may connect, and anything that runs a program or
 // loads code.
 func protectedValkey(name string) bool {
-	prefixes := []string{"tls-", "cluster-", "enable-", "unixsocket", "syslog-", "append", "log"}
+	prefixes := []string{"tls-", "rdma-", "cluster-", "enable-", "unixsocket", "syslog-", "append", "log"}
 	if slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
 		return name != "appendonly" && name != "appendfsync" && name != "loglevel"
 	}
@@ -83,12 +82,18 @@ func (Valkey) Prepare(
 		config.WriteString(s.name + " " + s.value + "\n")
 	}
 	config.WriteString("bind " + _host + "\nport " + number + "\nprotected-mode yes\ndaemonize no\n" +
-		"requirepass " + password + "\ndir " + strconv.Quote(server.Dir) + "\n")
+		"requirepass " + password + "\ndir " + valkeyQuote(server.Dir) + "\n")
 	path := filepath.Join(server.Dir, "valkey.conf")
 	if err = writeConfig(path, config.String()); err != nil {
 		return none, err
 	}
 	return core.ProcessSpec{Args: []string{valkey, path}, Dir: server.Dir, Env: serverEnv(server.Toolchain)}, nil
+}
+
+// valkeyQuote quotes a value of a configuration file. Valkey knows fewer
+// escapes than Go, and takes other bytes as they are.
+func valkeyQuote(value string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
 // Provision implements [core.ServiceDriver]. An instance has the whole server,

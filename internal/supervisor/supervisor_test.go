@@ -72,7 +72,7 @@ func (w *world) spec(name, shell string) core.ProcessSpec {
 
 func (w *world) text(t *testing.T, name string) []string {
 	t.Helper()
-	entries, err := w.logs.Read("i", []string{name}, 0)
+	entries, err := w.logs.Read("i", []string{name}, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestReapKillsOnlyWhatRigStarted(t *testing.T) {
 
 // checkReap starts a group as an earlier daemon would have, changes what was
 // recorded of it, and reaps.
-func checkReap(t *testing.T, shell string, change func(*core.ProcessRecord), killed bool) {
+func checkReap(t *testing.T, shell string, change func(*core.ProcessRecord), killed bool) *world {
 	t.Helper()
 	w := newWorld(t)
 	runner := execx.Runner{}
@@ -407,13 +407,14 @@ func checkReap(t *testing.T, shell string, change func(*core.ProcessRecord), kil
 	}
 	if killed {
 		eventually(t, "the child to end", func() bool { return !running(child) })
-		return
+		return w
 	}
 	// A kill takes effect at once, but give it the chance to.
 	time.Sleep(100 * time.Millisecond)
 	if !running(child) {
 		t.Error("a process of someone else was killed")
 	}
+	return w
 }
 
 // What a supervisor starts is found again by the token it was given.
@@ -435,6 +436,32 @@ func TestStartedProcessesCarryTheirToken(t *testing.T) {
 		found, envErr := execx.Runner{}.HasEnv(child, "RIG_PROCESS_MARK="+records[0].Token)
 		return envErr == nil && found
 	})
+}
+
+// One that does not stop is asked to quit before it is killed.
+func TestAProcessMayBeAskedToQuit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	spec := w.spec("db", `trap "" INT; trap "echo quitting; exit" QUIT; echo $$ > child; while :; do sleep 0.05; done`)
+	spec.StopSignal, spec.QuitSignal = syscall.SIGINT, syscall.SIGQUIT
+	if err := w.supervisor.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	w.pidFrom(t, "child")
+	w.supervisor.Stop(spec.Key)
+	if !slices.Contains(w.text(t, "db"), "stdout quitting") {
+		t.Errorf("log %q", w.text(t, "db"))
+	}
+}
+
+// Reap asks before it kills: a server may have to take its children along.
+func TestReapAsksFirst(t *testing.T) {
+	t.Parallel()
+	w := checkReap(t, `trap "echo > asked; exit" INT; echo $$ > child; while :; do sleep 0.05; done`,
+		func(*core.ProcessRecord) {}, true)
+	if _, err := os.Stat(filepath.Join(w.dir, "asked")); err != nil {
+		t.Errorf("it was not asked to stop: %v", err)
+	}
 }
 
 func TestAProcessChoosesItsStopSignal(t *testing.T) {

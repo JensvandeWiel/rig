@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,7 +185,7 @@ func TestProcessesAndLogs(t *testing.T) {
 		t.Errorf("%+v %v", other, otherErr)
 	}
 	texts := func(after uint64) []string {
-		entries, logErr := client.Logs(t.Context(), "i", []string{"web"}, after)
+		entries, logErr := client.Logs(t.Context(), "i", []string{"web"}, after, 0)
 		if logErr != nil {
 			t.Fatal(logErr)
 		}
@@ -197,7 +199,7 @@ func TestProcessesAndLogs(t *testing.T) {
 	if rest := texts(1); !slices.Equal(rest, []string{"two"}) {
 		t.Errorf("after the first: %q", rest)
 	}
-	if _, err = client.Logs(t.Context(), "../i", nil, 0); err == nil {
+	if _, err = client.Logs(t.Context(), "../i", nil, 0, 0); err == nil {
 		t.Error("a path was accepted as an instance")
 	}
 }
@@ -244,6 +246,99 @@ func TestProtocolVersions(t *testing.T) {
 	if core.CodeOf(err) != core.CodeConfig {
 		t.Errorf("an older client: got %v", err)
 	}
+}
+
+// A client that looked at an older daemon may ask it to stop after another
+// client has replaced it.
+func TestOnlyANewerClientStopsTheDaemon(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serve(t, 2)
+	eventually(t, "the daemon", func() bool {
+		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
+		return err == nil
+	})
+	web := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "unix", filepath.Join(w.dir, "rig.sock"))
+		},
+	}}
+	for _, caller := range []string{`{"protocol":1}`, `{"protocol":2}`} {
+		request, err := http.NewRequestWithContext(
+			t.Context(), http.MethodPost, "http://rig/v1/shutdown", strings.NewReader(caller))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := web.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	err := api.NewRegistry(w.registry, w.client(t, 2)).RecordEnvrc(t.Context(), "p", "h")
+	if err != nil || w.spawned != 0 {
+		t.Errorf("the daemon was stopped: %d started, %v", w.spawned, err)
+	}
+}
+
+// A daemon that cannot write an upgraded registry is replaced.
+func TestANewerRegistryReplacesTheDaemon(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serve(t, api.Protocol)
+	upgraded := api.NewClient(api.ClientOptions{
+		Dir: w.dir, Logs: w.logs, Schema: 1,
+		Spawn: func(context.Context) error {
+			w.spawned++
+			return errors.New("asked for a new daemon")
+		},
+	})
+	eventually(t, "the daemon", func() bool {
+		_, err := os.Stat(filepath.Join(w.dir, "rig.sock"))
+		return err == nil
+	})
+	err := api.NewRegistry(w.registry, upgraded).RecordEnvrc(t.Context(), "p", "h")
+	if err == nil || w.spawned != 1 {
+		t.Errorf("%d started, %v", w.spawned, err)
+	}
+}
+
+// Reading while daemons come and go never fails.
+func TestReadingWhileTheDaemonIsReplaced(t *testing.T) {
+	t.Parallel()
+	const replacements, readers = 20, 4
+	w := newWorld(t)
+	w.serve(t, 1)
+	reader := w.client(t, replacements+1)
+	stop := make(chan struct{})
+	var group sync.WaitGroup
+	for range readers {
+		group.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, err := reader.Processes(t.Context(), ""); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for protocol := 2; protocol <= replacements; protocol++ {
+		client := w.client(t, protocol)
+		if err := api.NewRegistry(w.registry, client).RecordEnvrc(t.Context(), "p", "h"); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	group.Wait()
 }
 
 func TestASocketPathThatIsTooLong(t *testing.T) {

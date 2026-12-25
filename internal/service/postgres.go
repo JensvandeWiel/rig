@@ -58,6 +58,7 @@ func protectedPostgres(name string) bool {
 		"log_destination",
 		"password_encryption",
 		"oauth_validator_libraries",
+		"output_plugin_libraries",
 		"shared_preload_libraries",
 		"session_preload_libraries",
 		"local_preload_libraries",
@@ -130,6 +131,9 @@ func (p Postgres) Prepare(
 		Env:  serverEnv(server.Toolchain),
 		// A fast shutdown: SIGTERM would wait for every client to leave.
 		StopSignal: syscall.SIGINT,
+		// Its children have sessions of their own, so killing the group would
+		// leave them behind. An immediate shutdown takes them along.
+		QuitSignal: syscall.SIGQUIT,
 	}, nil
 }
 
@@ -178,6 +182,13 @@ func (p Postgres) Provision(ctx context.Context, server core.ServiceInstance, in
 		if err != nil {
 			return fmt.Errorf("add the extensions to %s: %w", database, err)
 		}
+	}
+	// Copies of the database keep this.
+	err = session(ctx, address(instance.Database()), func(c *pgx.Conn) error {
+		return keepLargeObjectsFromReaders(ctx, c)
+	})
+	if err != nil {
+		return fmt.Errorf("protect %s: %w", instance.Database(), err)
 	}
 	return nil
 }
@@ -232,8 +243,10 @@ func session(ctx context.Context, address string, use func(*pgx.Conn) error) err
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
-	// A password that is being set must not end up in the server's log.
-	_, err = c.Exec(ctx, "SET log_statement = 'none'; SET log_min_error_statement = 'panic'")
+	// rig's own statements are not the project's to log, whatever its settings
+	// say.
+	_, err = c.Exec(ctx, "SET log_statement = 'none'; SET log_min_error_statement = 'panic'; "+
+		"SET log_min_duration_statement = -1; SET log_min_duration_sample = -1; SET log_transaction_sample_rate = 0")
 	if err == nil {
 		err = use(c)
 	}
@@ -273,7 +286,12 @@ func createRolesAndDatabases(ctx context.Context, c *pgx.Conn, instance core.Ins
 				return err
 			}
 		}
-		statements := []string{"REVOKE CONNECT ON DATABASE " + identifier(name) + " FROM PUBLIC"}
+		// One that was there already may belong to another role: the test role
+		// can create databases. Temporary tables are writes too.
+		statements := []string{
+			"ALTER DATABASE " + identifier(name) + " OWNER TO " + identifier(database.owner),
+			"REVOKE CONNECT, TEMPORARY ON DATABASE " + identifier(name) + " FROM PUBLIC",
+		}
 		for _, who := range database.connect {
 			statements = append(statements, "GRANT CONNECT ON DATABASE "+identifier(name)+" TO "+identifier(who))
 		}
@@ -299,15 +317,34 @@ func ensureRole(ctx context.Context, c *pgx.Conn, instance core.Instance, r role
 	if found {
 		verb = "ALTER ROLE "
 	}
-	options := " LOGIN PASSWORD '" + strings.ReplaceAll(password, "'", "''") + "'"
+	// The verifier, so that no log of the server can hold the password.
+	verifier, err := scramVerifier(password)
+	if err != nil {
+		return err
+	}
+	options := " LOGIN PASSWORD '" + verifier + "'"
 	if r.createDB {
 		options += " CREATEDB"
 	}
-	// Not through exec: its error would repeat the password.
+	// Not through exec: its error would repeat the verifier.
 	if _, err = c.Exec(ctx, verb+identifier(r.name)+options); err != nil {
 		return fmt.Errorf("set up the role %s: %w", r.name, err)
 	}
 	return nil
+}
+
+// keepLargeObjectsFromReaders leaves creating large objects, which needs no
+// privilege on any table, to the dev role. That a session of the read role is
+// read-only is only its default.
+func keepLargeObjectsFromReaders(ctx context.Context, c *pgx.Conn) error {
+	functions := []string{"lo_creat(integer)", "lo_create(oid)", "lo_from_bytea(oid, bytea)"}
+	statements := make([]string, 0, len(functions))
+	for _, function := range functions {
+		statements = append(statements,
+			"REVOKE EXECUTE ON FUNCTION pg_catalog."+function+" FROM PUBLIC",
+			"GRANT EXECUTE ON FUNCTION pg_catalog."+function+" TO "+identifier(core.RoleDev))
+	}
+	return exec(ctx, c, statements...)
 }
 
 func createExtensions(ctx context.Context, c *pgx.Conn, extensions []string) error {

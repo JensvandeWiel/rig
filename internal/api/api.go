@@ -36,12 +36,30 @@ var ErrRunning = errors.New("the daemon is already running")
 
 // LogReader reads the logs of an instance.
 type LogReader interface {
-	Read(instance string, processes []string, after uint64) ([]core.LogEntry, error)
+	// Read returns the lines after a sequence number, with a limit only the
+	// newest ones.
+	Read(instance string, processes []string, after uint64, limit int) ([]core.LogEntry, error)
+}
+
+// level is what a client and a daemon have to agree on.
+type level struct {
+	Protocol int `json:"protocol"`
+	// Schema is that of the registry: a daemon with an older one cannot write
+	// what a newer client has read and upgraded.
+	Schema int `json:"schema"`
+}
+
+func (l level) olderThan(other level) bool {
+	if l.Protocol != other.Protocol {
+		return l.Protocol < other.Protocol
+	}
+	return l.Schema < other.Schema
 }
 
 type hello struct {
-	Protocol int    `json:"protocol"`
-	Version  string `json:"version"`
+	level
+
+	Version string `json:"version"`
 }
 
 type envrc struct {

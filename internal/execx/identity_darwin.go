@@ -47,7 +47,9 @@ func (Runner) Members(pgid int) ([]int, error) {
 }
 
 // HasEnv implements [core.Processes]. macOS hides the environment of its own
-// protected programs, such as /bin/sh, but not that of a toolchain's.
+// protected programs, such as /bin/sh, but not that of a toolchain's. A program
+// that rewrites its title, as Valkey does, overwrites its own; it is then only
+// found while the group's leader lives.
 func (Runner) HasEnv(pid int, entry string) (bool, error) {
 	// The arguments and the environment, each ended by a zero byte.
 	data, err := unix.SysctlRaw("kern.procargs2", pid)

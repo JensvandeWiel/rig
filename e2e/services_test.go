@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func (s *servers) start(t *testing.T, driver core.ServiceDriver, server core.Ser
 		t.Fatal(err)
 	}
 	if err = driver.Provision(ctx, server, instance); err != nil {
-		entries, _ := s.logs.Read(instance.ID, nil, 0)
+		entries, _ := s.logs.Read(instance.ID, nil, 0, 0)
 		t.Fatalf("%v\n%v", err, entries)
 	}
 }
@@ -153,7 +154,8 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 	instance := core.Instance{
 		ID: "p", Name: "shop", Ports: map[string]int{"postgres": freePort(t)},
 		Secrets: map[string]string{
-			core.RoleAdmin: "admin", core.RoleDev: "dev", core.RoleTest: "test", core.RoleRead: "read",
+			core.RoleAdmin: "admin-secret", core.RoleDev: "dev-secret",
+			core.RoleTest: "test-secret", core.RoleRead: "read-secret",
 		},
 	}
 	server := core.ServiceInstance{
@@ -161,7 +163,8 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 		Toolchain: s.toolchain,
 		Service: core.Service{
 			Version: "18", Extensions: []string{"pg_trgm"},
-			Settings: map[string]any{"work_mem": "8MB"},
+			// Even so, no password may reach the logs.
+			Settings: map[string]any{"work_mem": "8MB", "log_min_duration_statement": 0},
 		},
 	}
 	s.start(t, driver, server, instance)
@@ -175,16 +178,22 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 	if _, err = query(t, instance, core.RoleRead, dev, "SELECT body FROM notes"); err != nil {
 		t.Errorf("read cannot read: %v", err)
 	}
-	if _, err = query(
-		t,
-		instance,
-		core.RoleRead,
-		dev,
-		"INSERT INTO notes VALUES ('no')",
-		"SELECT 1::text",
-	); err == nil {
-		t.Error("read can write")
+	// Read-only is only the default of its sessions: without it, too, the role
+	// may write nothing.
+	for _, write := range []string{
+		"INSERT INTO notes VALUES ('no') RETURNING body",
+		"CREATE TEMPORARY TABLE scratch (body text)",
+		"SELECT lo_from_bytea(0, 'x')::text",
+	} {
+		_, err = query(t, instance, core.RoleRead, dev, "SET default_transaction_read_only = off", write)
+		if err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("read: %q gave %v", write, err)
+		}
 	}
+	if _, err = query(t, instance, core.RoleDev, dev, "SELECT lo_from_bytea(0, 'x')::text"); err != nil {
+		t.Errorf("dev cannot create a large object: %v", err)
+	}
+	noPasswordInLogs(t, s, instance)
 	for _, database := range []string{dev, "postgres", "template1"} {
 		if _, err = query(t, instance, core.RoleTest, database, "SELECT 1::text"); err == nil {
 			t.Errorf("test can connect to %s", database)
@@ -201,6 +210,19 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 		}
 	}
 
+	// A database the test role made before rig did is taken back.
+	later := instance
+	later.Name = "later"
+	if _, err = query(t, instance, core.RoleTest, test, "CREATE DATABASE later", "SELECT 1::text"); err != nil {
+		t.Fatal(err)
+	}
+	if err = driver.Provision(t.Context(), server, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = query(t, instance, core.RoleTest, "later", "SELECT 1::text"); err == nil {
+		t.Error("test kept a database of another instance")
+	}
+
 	// Stopping and provisioning again keeps the data.
 	s.stop(t, instance, core.ServicePostgres)
 	s.start(t, driver, server, instance)
@@ -209,6 +231,25 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 		t.Errorf("after a restart: %q %v", got, err)
 	}
 	s.stop(t, instance, core.ServicePostgres)
+}
+
+// noPasswordInLogs looks through what the server wrote, with statement logging on.
+func noPasswordInLogs(t *testing.T, s *servers, instance core.Instance) {
+	t.Helper()
+	entries, err := s.logs.Read(instance.ID, nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("the server logged nothing")
+	}
+	for _, entry := range entries {
+		for _, password := range instance.Secrets {
+			if strings.Contains(entry.Text, password) {
+				t.Errorf("a password is logged: %s", entry.Text)
+			}
+		}
+	}
 }
 
 func TestValkeyAsksForItsPassword(t *testing.T) {

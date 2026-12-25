@@ -3,6 +3,8 @@ package supervisor_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/JensvandeWiel/rig/internal/core"
@@ -25,7 +27,7 @@ func TestLogsRotateAndKeepCounting(t *testing.T) {
 	if err := logs.Append(core.ProcessKey{Instance: "i", Name: "vite"}, "stdout", "next"); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := logs.Read("i", nil, 9)
+	entries, err := logs.Read("i", nil, 9, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +37,42 @@ func TestLogsRotateAndKeepCounting(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, "i", "web.jsonl"))
 	if err != nil || info.Size() > 300 {
 		t.Errorf("not rotated: %v %v", info, err)
+	}
+}
+
+// The newest lines are read from the end, also across the parts it is read in.
+func TestReadingTheNewestLines(t *testing.T) {
+	t.Parallel()
+	logs := supervisor.NewLogs(supervisor.LogsOptions{Dir: t.TempDir()})
+	long := strings.Repeat("x", 100_000)
+	for i := range 30 {
+		text := strconv.Itoa(i)
+		if i%7 == 0 {
+			text += long
+		}
+		name := []string{"web", "queue"}[i%2]
+		if err := logs.Append(core.ProcessKey{Instance: "i", Name: name}, "stdout", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		after       uint64
+		limit       int
+		first, last uint64
+	}{{0, 0, 1, 30}, {0, 25, 6, 30}, {28, 0, 29, 30}, {10, 3, 28, 30}} {
+		entries, err := logs.Read("i", nil, test.after, test.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := int(test.last - test.first + 1); len(entries) != want {
+			t.Fatalf("%+v: %d lines", test, len(entries))
+		}
+		for i, e := range entries {
+			number := strconv.FormatUint(e.Seq-1, 10)
+			if e.Seq != test.first+uint64(i) || strings.TrimRight(e.Text, "x") != number {
+				t.Fatalf("%+v: line %d is %d %.10q", test, i, e.Seq, e.Text)
+			}
+		}
 	}
 }
 
@@ -62,7 +100,7 @@ func TestALineCutOffDoesNotTakeTheNextOne(t *testing.T) {
 	if err := logs.Append(key, "stdout", "after the crash"); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := logs.Read("i", nil, 0)
+	entries, err := logs.Read("i", nil, 0, 0)
 	if err != nil || len(entries) != 1 || entries[0].Text != "after the crash" {
 		t.Errorf("%+v %v", entries, err)
 	}

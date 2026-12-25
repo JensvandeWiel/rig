@@ -128,6 +128,13 @@ func (r *Registry) read(ctx context.Context, query func(*sql.DB) error) error {
 	return r.with(ctx, "ro", query)
 }
 
+// Schema is the version of the database that this rig writes.
+func Schema() int {
+	// The pattern is valid, so this cannot fail.
+	names, _ := fs.Glob(_migrations, "migrations/*.sql")
+	return len(names)
+}
+
 // pendingMigrations returns the migrations the database does not have yet. The
 // number of those it has is kept in its user_version.
 func pendingMigrations(ctx context.Context, db interface {

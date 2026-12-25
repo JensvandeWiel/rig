@@ -33,6 +33,9 @@ const (
 	// _markVariable marks the environment of what rig starts.
 	_markVariable = "RIG_PROCESS_MARK="
 	_tokenBytes   = 16
+	// _reapShare makes a reaped group's time shorter than a stopped one's, so
+	// that a client waiting for the daemon is not kept too long.
+	_reapShare = 2
 )
 
 // Store remembers started processes, to reap them after a crash.
@@ -199,36 +202,76 @@ func (s *Supervisor) Status() []core.ProcessStatus {
 	return out
 }
 
-// Reap kills what an earlier daemon left running.
+// Reap ends what an earlier daemon left running. Each group is asked to stop
+// first: a server that is killed may leave children behind that hold its data.
 func (s *Supervisor) Reap(ctx context.Context) error {
 	records, err := s.opts.Store.ProcessRecords(ctx)
 	if err != nil {
 		return fmt.Errorf("read the recorded processes: %w", err)
 	}
 	var failures []error
+	var left []core.ProcessRecord
 	for _, record := range records {
-		if err = s.reap(ctx, record); err != nil {
-			failures = append(failures, fmt.Errorf("reap %s: %w", record.Key.Name, err))
+		ours, lookErr := s.leftover(record)
+		switch {
+		case lookErr != nil:
+			failures = append(failures, fmt.Errorf("reap %s: %w", record.Key.Name, lookErr))
+		case ours:
+			left = append(left, record)
+		default:
+			failures = append(failures, s.opts.Store.DeleteProcess(ctx, record.Key))
 		}
+	}
+	failures = append(failures, s.end(left))
+	for _, record := range left {
+		failures = append(failures, s.opts.Store.DeleteProcess(ctx, record.Key))
 	}
 	return errors.Join(failures...)
 }
 
-func (s *Supervisor) reap(ctx context.Context, record core.ProcessRecord) error {
+// leftover reports whether the group of a record is still there and rig's.
+func (s *Supervisor) leftover(record core.ProcessRecord) (bool, error) {
 	now, alive, err := s.opts.Processes.Identity(record.PGID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	ours, err := s.ours(record, now, alive)
-	if err != nil {
-		return err
+	return s.ours(record, now, alive)
+}
+
+// end signals all groups at once, ever more firmly, until they are gone.
+func (s *Supervisor) end(records []core.ProcessRecord) error {
+	var failures []error
+	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGKILL} {
+		if len(records) == 0 {
+			break
+		}
+		for _, record := range records {
+			failures = append(failures, s.opts.Processes.SignalGroup(record.PGID, signal))
+		}
+		deadline := time.After(s.opts.StopTimeout / _reapShare)
+		records = s.awaitGroups(records, deadline)
 	}
-	if ours {
-		if err = s.opts.Processes.SignalGroup(record.PGID, syscall.SIGKILL); err != nil {
-			return err
+	return errors.Join(failures...)
+}
+
+// awaitGroups returns the groups that are still there at the deadline.
+func (s *Supervisor) awaitGroups(records []core.ProcessRecord, deadline <-chan time.Time) []core.ProcessRecord {
+	ticker := time.NewTicker(_groupPoll)
+	defer ticker.Stop()
+	for {
+		records = slices.DeleteFunc(slices.Clone(records), func(record core.ProcessRecord) bool {
+			members, err := s.opts.Processes.Members(record.PGID)
+			return err == nil && len(members) == 0
+		})
+		if len(records) == 0 {
+			return nil
+		}
+		select {
+		case <-deadline:
+			return records
+		case <-ticker.C:
 		}
 	}
-	return s.opts.Store.DeleteProcess(ctx, record.Key)
 }
 
 // ours reports whether the recorded group is still the one rig started, going by
@@ -335,7 +378,7 @@ func (s *Supervisor) supervise(
 	note := s.emit(ctx, spec.Key, _streamRig)
 	var restarts []time.Time
 	for {
-		code, err := s.wait(ctx, process, cmp.Or(spec.StopSignal, syscall.SIGTERM))
+		code, err := s.wait(ctx, process, spec)
 		for _, stream := range output {
 			stream.flush()
 		}
@@ -385,40 +428,56 @@ func (s *Supervisor) restart(
 	return nil, nil
 }
 
+type exit struct {
+	code int
+	err  error
+}
+
 // wait waits for the process. When ctx is canceled it stops the group first:
-// the stop signal, then SIGKILL for what is left when the time is up. Afterwards
-// nothing of the group is left.
-func (s *Supervisor) wait(ctx context.Context, process core.Process, stop syscall.Signal) (int, error) {
-	type result struct {
-		code int
-		err  error
-	}
-	exited := make(chan result, 1)
+// the stop signal, then the quit signal if it has one, then SIGKILL for what is
+// left when the time is up. Afterwards nothing of the group is left.
+func (s *Supervisor) wait(ctx context.Context, process core.Process, spec core.ProcessSpec) (int, error) {
+	exited := make(chan exit, 1)
 	go func() {
 		code, err := process.Wait()
-		exited <- result{code: code, err: err}
+		exited <- exit{code: code, err: err}
 	}()
-	var got result
+	var got exit
 	var failures []error
 	select {
 	case got = <-exited:
 	case <-ctx.Done():
-		failures = append(failures, process.Signal(stop))
-		deadline := time.After(s.opts.StopTimeout)
-		select {
-		case got = <-exited:
-			// The leader is often a shell that ends at once. What it started
-			// gets the same time to finish.
-			awaitGroup(process, deadline)
-		case <-deadline:
-			failures = append(failures, process.Signal(syscall.SIGKILL))
-			got = <-exited
-		}
+		var err error
+		got, err = s.halt(process, spec, exited)
+		failures = append(failures, err)
 	}
 	// A child that outlived the leader would keep its port.
 	failures = append(failures, got.err, process.Signal(syscall.SIGKILL))
 	process.Drain()
 	return got.code, errors.Join(failures...)
+}
+
+// halt stops a running group and returns how its leader ended.
+func (s *Supervisor) halt(process core.Process, spec core.ProcessSpec, exited <-chan exit) (exit, error) {
+	signals := []syscall.Signal{cmp.Or(spec.StopSignal, syscall.SIGTERM)}
+	if spec.QuitSignal != 0 {
+		signals = append(signals, spec.QuitSignal)
+	}
+	var failures []error
+	for _, signal := range signals {
+		failures = append(failures, process.Signal(signal))
+		deadline := time.After(s.opts.StopTimeout)
+		select {
+		case got := <-exited:
+			// The leader is often a shell that ends at once. What it started
+			// gets the same time to finish.
+			awaitGroup(process, deadline)
+			return got, errors.Join(failures...)
+		case <-deadline:
+		}
+	}
+	failures = append(failures, process.Signal(syscall.SIGKILL))
+	return <-exited, errors.Join(failures...)
 }
 
 // awaitGroup returns when the group is gone, or at the deadline.

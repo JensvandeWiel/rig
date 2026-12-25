@@ -27,7 +27,9 @@ const (
 type Daemon interface {
 	// Processes lists what runs for an instance, or everything when it is empty.
 	Processes(ctx context.Context, instance string) ([]core.ProcessStatus, error)
-	Logs(ctx context.Context, instance string, processes []string, after uint64) ([]core.LogEntry, error)
+	Logs(
+		ctx context.Context, instance string, processes []string, after uint64, limit int,
+	) ([]core.LogEntry, error)
 }
 
 // instanceStatus is one instance as `status` shows it. It has no passwords.
@@ -154,7 +156,8 @@ func (c *cli) logsCommand() *cobra.Command {
 // logs prints the last count lines and, with follow, what comes after, until
 // ctx ends or an interrupt.
 func (c *cli) logs(ctx context.Context, instance string, processes []string, count int, follow bool) error {
-	entries, err := c.opts.Daemon.Logs(ctx, instance, processes, 0)
+	// One line is needed to follow, even when none is to be shown.
+	entries, err := c.opts.Daemon.Logs(ctx, instance, processes, 0, max(count, 1))
 	if err != nil {
 		return err
 	}
@@ -176,7 +179,7 @@ func (c *cli) logs(ctx context.Context, instance string, processes []string, cou
 			return nil
 		case <-ticker.C:
 		}
-		entries, err = c.opts.Daemon.Logs(ctx, instance, processes, last)
+		entries, err = c.opts.Daemon.Logs(ctx, instance, processes, last, 0)
 		if ctx.Err() != nil {
 			return nil
 		}

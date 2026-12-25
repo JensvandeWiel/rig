@@ -56,6 +56,7 @@ func run(ctx context.Context) (int, error) {
 	daemon := api.NewClient(api.ClientOptions{
 		Dir:    stateDir,
 		Logs:   logs,
+		Schema: registry.Schema(),
 		Notify: func(message string) { fmt.Fprintln(os.Stderr, message) },
 		Spawn:  func(ctx context.Context) error { return spawn(ctx, runner, stateDir) },
 	})
@@ -84,6 +85,7 @@ func run(ctx context.Context) (int, error) {
 				Logs:    logs,
 				Logger:  logger,
 				Version: cmd.Version,
+				Schema:  registry.Schema(),
 			})
 		},
 		Dir:     dir,
@@ -110,10 +112,11 @@ func spawn(ctx context.Context, runner execx.Runner, stateDir string) error {
 }
 
 // cleanEnv keeps what the daemon needs to find its files and tools. What is
-// particular to the shell that happened to start it stays behind.
+// particular to the shell that happened to start it stays behind, TMPDIR too:
+// that of a "nix develop" shell is removed when the shell ends.
 func cleanEnv(environ []string) []string {
 	keep := []string{
-		"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+		"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_CACHE_HOME",
 		"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NIX_PATH", "NIX_PROFILES", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE",
 	}
 	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {

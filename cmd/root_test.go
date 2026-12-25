@@ -48,8 +48,14 @@ func (d *fakeDaemon) Processes(context.Context, string) ([]core.ProcessStatus, e
 	return d.processes, nil
 }
 
-func (d *fakeDaemon) Logs(_ context.Context, _ string, _ []string, after uint64) ([]core.LogEntry, error) {
-	return slices.DeleteFunc(slices.Clone(d.lines), func(e core.LogEntry) bool { return e.Seq <= after }), nil
+func (d *fakeDaemon) Logs(
+	_ context.Context, _ string, _ []string, after uint64, limit int,
+) ([]core.LogEntry, error) {
+	out := slices.DeleteFunc(slices.Clone(d.lines), func(e core.LogEntry) bool { return e.Seq <= after })
+	if limit > 0 {
+		out = out[max(0, len(out)-limit):]
+	}
+	return out, nil
 }
 
 type session struct {

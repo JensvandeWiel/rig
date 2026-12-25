@@ -51,6 +51,8 @@ type ServerOptions struct {
 	Version string
 	// Protocol is [Protocol] when zero.
 	Protocol int
+	// Schema is the version of the registry this rig writes.
+	Schema int
 }
 
 type server struct {
@@ -152,18 +154,30 @@ func acquire(dir string) (*os.File, error) {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+_pathHello, s.handle(func(*http.Request) (any, error) {
-		return hello{Protocol: s.opts.Protocol, Version: s.opts.Version}, nil
+		return hello{level: s.level(), Version: s.opts.Version}, nil
 	}))
-	mux.HandleFunc("POST "+_pathShutdown, s.handle(func(*http.Request) (any, error) {
-		s.shutdown()
-		return struct{}{}, nil
-	}))
+	mux.HandleFunc("POST "+_pathShutdown, s.handle(s.stop))
 	mux.HandleFunc("POST "+_pathApprovals, s.handle(s.approve))
 	mux.HandleFunc("POST "+_pathEnvrc, s.handle(s.recordEnvrc))
 	mux.HandleFunc("POST "+_pathRecords, s.handle(s.save))
 	mux.HandleFunc("GET "+_pathProcesses, s.handle(s.processes))
 	mux.HandleFunc("GET "+_pathLogs, s.handle(s.logs))
 	return mux
+}
+
+func (s *server) level() level { return level{Protocol: s.opts.Protocol, Schema: s.opts.Schema} }
+
+// stop ends the daemon for a newer rig, and only for one: the client may have
+// looked at an older daemon that was replaced since.
+func (s *server) stop(r *http.Request) (any, error) {
+	caller, err := body[level](r)
+	if err != nil {
+		return nil, err
+	}
+	if s.level().olderThan(caller) {
+		s.shutdown()
+	}
+	return struct{}{}, nil
 }
 
 // handle writes what use returns, or its error, as JSON.
@@ -237,10 +251,14 @@ func (s *server) logs(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the request: %w", err)
 	}
+	limit, err := strconv.Atoi(query.Get("limit"))
+	if err != nil {
+		return nil, fmt.Errorf("read the request: %w", err)
+	}
 	instance := query.Get("instance")
 	// The instance becomes a part of a path.
 	if instance == "" || instance != filepath.Base(instance) {
 		return nil, fmt.Errorf("%q is not an instance", instance)
 	}
-	return s.opts.Logs.Read(instance, query["process"], after)
+	return s.opts.Logs.Read(instance, query["process"], after, limit)
 }

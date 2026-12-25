@@ -135,6 +135,50 @@ func TestSeparateCopy(t *testing.T) {
 	}
 }
 
+// The original is moved aside and a copy takes its place: the copy, though at
+// the noted path, is the copy.
+func TestACopyInPlaceOfTheOriginal(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "shop")
+	runner := execx.Runner{}
+	if _, err := runner.Output(t.Context(), "", "git", "init", "-q", dir); err != nil {
+		t.Fatal(err)
+	}
+	repository := git.New(runner)
+	if _, err := repository.EnsureProjectID(t.Context(), find(t, repository, dir)); err != nil {
+		t.Fatal(err)
+	}
+	aside := dir + ".bak"
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(dir, os.DirFS(aside)); err != nil {
+		t.Fatal(err)
+	}
+	separate(t, repository, find(t, repository, dir), true)
+	separate(t, repository, find(t, repository, aside), false)
+}
+
+// rig once noted only the path, which says nothing about a checkout still there.
+func TestANoteOfThePathAlone(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "shop")
+	runner := execx.Runner{}
+	if _, err := runner.Output(t.Context(), "", "git", "init", "-q", dir); err != nil {
+		t.Fatal(err)
+	}
+	repository := git.New(runner)
+	checkout := find(t, repository, dir)
+	if _, err := repository.EnsureProjectID(t.Context(), checkout); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(checkout.CommonDir, "rig", "home")
+	if err := os.WriteFile(note, []byte(checkout.CommonDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	separate(t, repository, checkout, false)
+}
+
 // No rig command runs between the move and the copy, so only the directory
 // itself tells the two apart, whichever is asked first.
 func TestACopyOfAMovedCheckout(t *testing.T) {

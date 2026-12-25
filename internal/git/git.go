@@ -127,19 +127,62 @@ func home(checkout core.Checkout) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("look at %s: %w", dir, err)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
+	directory := identity(info)
+	if directory == "" {
 		return "", false, fmt.Errorf("%s has no file identity", dir)
 	}
-	directory := fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
 	now := directory + "\n" + checkout.CommonDir
 
 	noted, err := readID(homeFile(checkout.CommonDir))
 	if err != nil || noted == "" {
 		return now, false, err
 	}
-	was, path, _ := strings.Cut(noted, "\n")
-	return now, was != directory && path != checkout.CommonDir, nil
+	was, path, found := strings.Cut(noted, "\n")
+	// rig once noted the path only.
+	if !found {
+		was, path = "", noted
+	}
+	switch {
+	case was == directory:
+		return now, false, nil
+	case path != checkout.CommonDir:
+		return now, true, nil
+	}
+	// Another directory at the noted path: the original may have been moved
+	// aside, and this put in its place.
+	moved, err := besides(checkout.CommonDir, was)
+	return now, moved, err
+}
+
+// besides reports whether a checkout next to this one has the directory with
+// the identity was.
+func besides(commonDir, was string) (bool, error) {
+	root := filepath.Dir(commonDir)
+	entries, err := os.ReadDir(filepath.Dir(root))
+	if errors.Is(err, fs.ErrPermission) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look for the original checkout: %w", err)
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(filepath.Dir(root), entry.Name(), filepath.Base(commonDir), "rig")
+		// Whatever cannot be looked at is not the original.
+		if info, statErr := os.Stat(dir); statErr == nil && identity(info) == was {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// identity tells a directory from every other; empty when the system does not
+// say.
+func identity(info fs.FileInfo) string {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
 }
 
 // noteHome writes the note of [home].

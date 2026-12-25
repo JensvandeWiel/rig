@@ -26,6 +26,8 @@ const (
 	// _respawn is how long a started daemon gets before another is started.
 	_respawn = time.Second
 	_poll    = 20 * time.Millisecond
+	// _attempts is how often a change is sent to a daemon that goes away.
+	_attempts = 3
 )
 
 // errDown means that no daemon answers on the socket.
@@ -43,6 +45,8 @@ type ClientOptions struct {
 	Logs LogReader
 	// Protocol is [Protocol] when zero.
 	Protocol int
+	// Schema is the version of the registry this rig knows.
+	Schema int
 }
 
 // Client talks to the daemon.
@@ -77,6 +81,9 @@ func NewClient(opts ClientOptions) *Client {
 // Processes lists what runs for an instance, or for all when it is empty. It
 // does not start a daemon: without one nothing runs.
 func (c *Client) Processes(ctx context.Context, instance string) ([]core.ProcessStatus, error) {
+	if err := c.readable(ctx); err != nil {
+		return nil, err
+	}
 	var out []core.ProcessStatus
 	err := c.send(ctx, http.MethodGet, _pathProcesses+"?"+url.Values{"instance": {instance}}.Encode(), nil, &out)
 	if errors.Is(err, errDown) {
@@ -85,15 +92,22 @@ func (c *Client) Processes(ctx context.Context, instance string) ([]core.Process
 	return out, err
 }
 
-// Logs returns the lines of an instance after a sequence number. It does not
-// start a daemon.
-func (c *Client) Logs(ctx context.Context, instance string, processes []string, after uint64) ([]core.LogEntry, error) {
-	query := url.Values{"instance": {instance}, "after": {strconv.FormatUint(after, 10)}}
+// Logs returns the lines of an instance after a sequence number, with a limit
+// only the newest ones. It does not start a daemon.
+func (c *Client) Logs(
+	ctx context.Context, instance string, processes []string, after uint64, limit int,
+) ([]core.LogEntry, error) {
+	if err := c.readable(ctx); err != nil {
+		return nil, err
+	}
+	query := url.Values{
+		"instance": {instance}, "after": {strconv.FormatUint(after, 10)}, "limit": {strconv.Itoa(limit)},
+	}
 	query["process"] = processes
 	var out []core.LogEntry
 	err := c.send(ctx, http.MethodGet, _pathLogs+"?"+query.Encode(), nil, &out)
 	if errors.Is(err, errDown) {
-		entries, readErr := c.opts.Logs.Read(instance, processes, after)
+		entries, readErr := c.opts.Logs.Read(instance, processes, after, limit)
 		if readErr != nil {
 			return nil, fmt.Errorf("read the logs: %w", readErr)
 		}
@@ -102,15 +116,48 @@ func (c *Client) Logs(ctx context.Context, instance string, processes []string, 
 	return out, err
 }
 
-// post sends a change to the daemon, starting it first when needed.
+// post sends a change to the daemon, starting it first when needed. A daemon
+// that goes away meanwhile is asked again: every change can be made twice.
 func (c *Client) post(ctx context.Context, path string, in any) error {
-	if err := c.ensure(ctx); err != nil {
-		return err
+	var err error
+	for range _attempts {
+		if err = c.ensure(ctx); err != nil {
+			return err
+		}
+		if err = c.send(ctx, http.MethodPost, path, in, &struct{}{}); !errors.Is(err, errDown) {
+			return err
+		}
 	}
-	return c.send(ctx, http.MethodPost, path, in, &struct{}{})
+	return err
 }
 
-// ensure returns once a daemon of this protocol answers.
+func (c *Client) level() level { return level{Protocol: c.opts.Protocol, Schema: c.opts.Schema} }
+
+// readable fails for a daemon whose answers this rig may not understand.
+func (c *Client) readable(ctx context.Context) error {
+	var daemon hello
+	err := c.send(ctx, http.MethodGet, _pathHello, nil, &daemon)
+	if errors.Is(err, errDown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.level().olderThan(daemon.level) {
+		return newer(daemon)
+	}
+	return nil
+}
+
+func newer(daemon hello) error {
+	return &core.Error{
+		Code:    core.CodeConfig,
+		Message: "the daemon is rig " + daemon.Version + ", which is newer than this rig",
+		Next:    "upgrade rig",
+	}
+}
+
+// ensure returns once a daemon of this level answers.
 func (c *Client) ensure(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, _startTimeout)
 	defer cancel()
@@ -130,14 +177,10 @@ func (c *Client) ensure(ctx context.Context) error {
 			}
 		case err != nil:
 			return err
-		case daemon.Protocol == c.opts.Protocol:
+		case daemon.level == c.level():
 			return nil
-		case daemon.Protocol > c.opts.Protocol:
-			return &core.Error{
-				Code:    core.CodeConfig,
-				Message: "the daemon is rig " + daemon.Version + ", which is newer than this rig",
-				Next:    "upgrade rig",
-			}
+		case c.level().olderThan(daemon.level):
+			return newer(daemon)
 		default:
 			if err = c.replace(ctx, daemon); err != nil {
 				return err
@@ -171,11 +214,27 @@ func (c *Client) replace(ctx context.Context, daemon hello) error {
 		message += " This stops " + strings.Join(names, ", ") + "."
 	}
 	c.opts.Notify(message)
-	err = c.send(ctx, http.MethodPost, _pathShutdown, nil, &struct{}{})
+	// The daemon refuses when another client has replaced it meanwhile.
+	err = c.send(
+		ctx,
+		http.MethodPost,
+		_pathShutdown,
+		level{Protocol: c.opts.Protocol, Schema: c.opts.Schema},
+		&struct{}{},
+	)
 	if errors.Is(err, errDown) {
 		return nil
 	}
 	return err
+}
+
+// gone reports whether there was no daemon to answer, or one that stopped
+// while being asked.
+func gone(err error) bool {
+	ends := []error{
+		fs.ErrNotExist, syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EPIPE, io.EOF, io.ErrUnexpectedEOF,
+	}
+	return slices.ContainsFunc(ends, func(end error) bool { return errors.Is(err, end) })
 }
 
 // send makes one request and decodes the answer into out.
@@ -194,7 +253,7 @@ func (c *Client) send(ctx context.Context, method, path string, in, out any) err
 		return fmt.Errorf("ask the daemon: %w", err)
 	}
 	response, err := c.http.Do(request)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+	if gone(err) {
 		return errDown
 	}
 	if err != nil {

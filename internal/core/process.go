@@ -25,6 +25,9 @@ type ProcessSpec struct {
 	Env   []string
 	// StopSignal asks the process to stop; SIGTERM when zero.
 	StopSignal syscall.Signal
+	// QuitSignal asks one that did not stop in time to give up at once, before
+	// it is killed. Zero kills it right away.
+	QuitSignal syscall.Signal
 }
 
 // ProcessState says what a supervised process is doing.

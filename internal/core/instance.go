@@ -248,8 +248,13 @@ func (a *App) freeName(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the project names: %w", err)
 	}
-	// Names that differ only in "-" and "_" would share a database name.
+	// Names that differ only in "-" and "_" would share a database name. Every
+	// server has databases of its own, which no project may take over.
+	reserved := []string{"postgres", "template0", "template1", "mysql", "sys", "information_schema"}
 	used := func(candidate string) bool {
+		if slices.Contains(reserved, DatabaseName(candidate, "")) {
+			return true
+		}
 		return slices.ContainsFunc(taken, func(other string) bool {
 			return DatabaseName(other, "") == DatabaseName(candidate, "")
 		})
