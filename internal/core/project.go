@@ -18,6 +18,7 @@ const (
 	_envrcFile   = ".envrc"
 	_ignoreFile  = ".gitignore"
 	_projectPerm = 0o644
+	_secretPerm  = 0o600
 )
 
 // Deps are the adapters an [App] works with.
@@ -177,17 +178,30 @@ func readProject(root, name string) ([]byte, error) {
 // writeFile replaces a project file in one step, so that an interrupted command
 // leaves the old or the new content. An existing file keeps its mode.
 func writeFile(root, name string, data []byte) error {
+	return replaceFile(root, name, data, 0)
+}
+
+// writeSecretFile is writeFile for a file with passwords or keys, which only
+// the user may read.
+func writeSecretFile(root, name string, data []byte) error {
+	return replaceFile(root, name, data, _secretPerm)
+}
+
+// replaceFile gives the file mode, or without one what it had.
+func replaceFile(root, name string, data []byte, mode fs.FileMode) error {
 	path, err := projectPath(root, name)
 	if err != nil {
 		return err
 	}
-	mode := fs.FileMode(_projectPerm)
 	info, err := os.Stat(path)
 	switch {
+	case mode != 0:
 	case err == nil:
 		mode = info.Mode().Perm()
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("read the mode of %s: %w", path, err)
+	default:
+		mode = _projectPerm
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {

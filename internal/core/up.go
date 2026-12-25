@@ -217,8 +217,8 @@ func (a *App) stopServers(ctx context.Context, supervision Supervision, projectI
 	return nil
 }
 
-// envFile makes the environment file from its template, and in file mode puts
-// rig's variables into it.
+// envFile makes the environment file from its template, and keeps rig's block
+// in it in file mode only.
 func (u *up) envFile(setup Setup) error {
 	if setup.EnvFile == "" {
 		return nil
@@ -228,31 +228,44 @@ func (u *up) envFile(setup Setup) error {
 	if err != nil {
 		return err
 	}
-	changed := false
-	if content == nil {
+	created := false
+	// In off mode the file is the user's to make.
+	if content == nil && u.env.Mode != EnvOff {
 		if content, err = readProject(root, setup.EnvTemplate); err != nil {
 			return err
 		}
-		changed = content != nil
+		created = content != nil
 	}
-	if u.env.Mode == EnvFile {
-		block := WriteEnvBlock(string(content), u.env.Variables)
-		first := !strings.Contains(string(content), _blockBegin)
-		if first && strings.Contains(block, _wasPrefix) && !u.opts.Confirm(
-			"rig comments out the lines of "+setup.EnvFile+" that set what it manages. Continue?") {
-			return &Error{
-				Code:    CodeUsage,
-				Message: setup.EnvFile + " sets variables that rig manages",
-				Next:    "run `rig up` in a terminal to confirm, or remove those lines",
-			}
+	changed := string(content)
+	switch {
+	case u.env.Mode == EnvFile:
+		if changed, err = u.envBlock(setup.EnvFile, changed); err != nil {
+			return err
 		}
-		changed = changed || block != string(content)
-		content = []byte(block)
+	// What file mode left behind is taken back.
+	case strings.Contains(changed, _blockBegin):
+		changed = RestoreEnvFile(changed)
 	}
-	if !changed {
+	if !created && changed == string(content) {
 		return nil
 	}
-	return writeFile(root, setup.EnvFile, content)
+	return writeSecretFile(root, setup.EnvFile, []byte(changed))
+}
+
+// envBlock returns content with rig's variables in it, asking before the first
+// time that lines of the user are commented out.
+func (u *up) envBlock(name, content string) (string, error) {
+	block := WriteEnvBlock(content, u.env.Variables)
+	first := !strings.Contains(content, _blockBegin)
+	if first && strings.Contains(block, _wasPrefix) && !u.opts.Confirm(
+		"rig comments out the lines of "+name+" that set what it manages. Continue?") {
+		return "", &Error{
+			Code:    CodeUsage,
+			Message: name + " sets variables that rig manages",
+			Next:    "run `rig up` in a terminal to confirm, or remove those lines",
+		}
+	}
+	return block, nil
 }
 
 // servers lists the services to run, with the key and directory of each.
@@ -363,6 +376,10 @@ func (u *up) step(ctx context.Context, setup Setup, step Step) error {
 		return nil
 	}
 	if step.IfUnset != "" {
+		// Such a step writes the environment file.
+		if u.env.Mode == EnvOff {
+			return nil
+		}
 		unset, err := unsetIn(root, setup.EnvFile, step.IfUnset)
 		if err != nil || !unset {
 			return err

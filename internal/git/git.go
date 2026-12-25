@@ -89,6 +89,15 @@ func belongs(dir string, checkout core.Checkout) error {
 	case back == "" && filepath.Base(checkout.GitDir) == ".git":
 		return refuse(checkout.GitDir + " is the git directory of another checkout")
 	}
+	// A separate one serves a single checkout, the one rig first used it from
+	// for as long as that one uses it.
+	user, err := readID(rootFile(checkout))
+	if err != nil {
+		return err
+	}
+	if back == "" && user != "" && !sameFile(user, checkout.Root) && pointsAt(user, checkout.GitDir) {
+		return refuse(checkout.GitDir + " is the git directory of " + user + "; a copy needs one of its own")
+	}
 	return nil
 }
 
@@ -120,6 +129,28 @@ func linkedElsewhere(path string) bool {
 	}
 	target, err := filepath.EvalSymlinks(path)
 	return err != nil || filepath.Base(target) == ".git"
+}
+
+// pointsAt reports whether the checkout at root has gitDir as its git
+// directory.
+func pointsAt(root, gitDir string) bool {
+	own := filepath.Join(root, ".git")
+	if sameFile(own, gitDir) {
+		return true
+	}
+	line, err := readID(own)
+	target, ok := strings.CutPrefix(line, "gitdir: ")
+	if err != nil || !ok {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	return sameFile(target, gitDir)
+}
+
+func rootFile(checkout core.Checkout) string {
+	return filepath.Join(checkout.GitDir, "rig", "root")
 }
 
 func sameFile(a, b string) bool {
@@ -165,7 +196,11 @@ func (r *Repository) InstanceID(_ context.Context, checkout core.Checkout) (stri
 
 // EnsureInstanceID returns the instance ID, creating it first when needed.
 func (r *Repository) EnsureInstanceID(_ context.Context, checkout core.Checkout) (string, error) {
-	return ensureID(instanceFile(checkout))
+	id, err := ensureID(instanceFile(checkout))
+	if err != nil {
+		return "", err
+	}
+	return id, writeNote(rootFile(checkout), checkout.Root)
 }
 
 // Copied reports whether the checkout was copied, with its IDs, from one that
@@ -271,11 +306,15 @@ func identity(info fs.FileInfo) string {
 
 // noteHome writes the note of [home].
 func noteHome(checkout core.Checkout, note string) error {
-	// In one step: half a note would make a copy look like the original.
-	path := homeFile(checkout.CommonDir)
-	tmp, err := os.CreateTemp(filepath.Dir(path), "home-*")
+	return writeNote(homeFile(checkout.CommonDir), note)
+}
+
+// writeNote writes a note in one step: half a note would make a copy look like
+// the original.
+func writeNote(path, note string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "note-*")
 	if err != nil {
-		return fmt.Errorf("note where the IDs are: %w", err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	// After the rename there is nothing left to remove.
 	defer os.Remove(tmp.Name())
@@ -284,7 +323,7 @@ func noteHome(checkout core.Checkout, note string) error {
 		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		return fmt.Errorf("note where the IDs are: %w", err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

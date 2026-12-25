@@ -291,3 +291,32 @@ func separate(t *testing.T, repository *git.Repository, checkout core.Checkout, 
 		t.Errorf("%s: separated=%t, want %t, %v", checkout.Root, got, want, err)
 	}
 }
+
+// A copy of a checkout with a separate git directory still points at it.
+func TestASeparateGitDirectoryServesOneCheckout(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	runner := execx.Runner{}
+	dir, store := filepath.Join(parent, "shop"), filepath.Join(parent, "store")
+	if _, err := runner.Output(t.Context(), parent, "git", "init", "-q", "--separate-git-dir="+store, dir); err != nil {
+		t.Fatal(err)
+	}
+	repository := git.New(runner)
+	if _, err := repository.EnsureInstanceID(t.Context(), find(t, repository, dir)); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(parent, "copy")
+	if err := os.CopyFS(second, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.Find(t.Context(), second); core.CodeOf(err) != core.CodeNotProject {
+		t.Errorf("the copy: %v", err)
+	}
+	find(t, repository, dir)
+	// Moved, it is the same one.
+	moved := filepath.Join(parent, "moved")
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	find(t, repository, moved)
+}

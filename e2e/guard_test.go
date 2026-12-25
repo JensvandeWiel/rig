@@ -168,6 +168,13 @@ func checkWaysAround(t *testing.T, a *app, testRun map[string]string) {
 		}
 	}
 
+	// A link to a test runner is that runner.
+	if err := os.Symlink("phpunit", filepath.Join(a.root, "vendor", "bin", "runner")); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := a.php(t, a.root, nil, "vendor/bin/runner")
+	expect(t, linked, err, testRun)
+
 	// php-cgi says nothing of what it runs, so it may not.
 	command := slices.Concat([]string{"-i"}, envbuild.Merge([]string{"PATH=/usr/bin:/bin"}, a.resolved),
 		[]string{"php-cgi", "-q", "vendor/bin/phpunit"})

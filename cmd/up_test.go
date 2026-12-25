@@ -81,3 +81,54 @@ func TestUpAndDown(t *testing.T) {
 		t.Errorf("output %q", &s.stdout)
 	}
 }
+
+// File mode writes into .env, and leaving it takes that back.
+func TestUpAndTheEnvFile(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.write(t, ".env.example", "APP_KEY=\nDB_CONNECTION=pgsql\n")
+	s.expect(t, 0, "", "init")
+	config, err := os.ReadFile(filepath.Join(s.options.Dir, "rig.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := func(name string) []string {
+		s.write(t, "rig.toml", strings.Replace(string(config), `mode = "process"`, `mode = "`+name+`"`, 1))
+		s.expect(t, 0, "y\n", "approve")
+		return s.up(t)
+	}
+	env := func() string {
+		data, readErr := os.ReadFile(filepath.Join(s.options.Dir, ".env"))
+		if readErr != nil {
+			return ""
+		}
+		info, statErr := os.Stat(filepath.Join(s.options.Dir, ".env"))
+		if statErr != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf(".env can be read by others: %v %v", info, statErr)
+		}
+		return string(data)
+	}
+
+	if ran := mode("off"); slices.ContainsFunc(ran, func(c string) bool { return strings.Contains(c, "artisan") }) {
+		t.Errorf("off mode ran %q", ran)
+	}
+	if got := env(); got != "" {
+		t.Errorf("off mode made .env: %q", got)
+	}
+	// The terminal is asked before the user's own line is commented out.
+	s.write(t, ".env", "APP_KEY=set\nDB_CONNECTION=pgsql\n")
+	if err = os.Chmod(filepath.Join(s.options.Dir, ".env"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.write(t, "rig.toml", strings.Replace(string(config), `mode = "process"`, `mode = "file"`, 1))
+	s.expect(t, 0, "y\n", "approve")
+	s.expect(t, 2, "n\n", "up")
+	s.expect(t, 0, "y\n", "up")
+	if got := env(); !strings.Contains(got, "# rig:begin") || !strings.Contains(got, "# rig:was DB_CONNECTION") {
+		t.Errorf("file mode wrote %q", got)
+	}
+	mode("process")
+	if got := env(); got != "APP_KEY=set\nDB_CONNECTION=pgsql\n" {
+		t.Errorf("left behind %q", got)
+	}
+}

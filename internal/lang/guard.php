@@ -140,7 +140,12 @@
 
     // How was PHP started?
     // Laravel's commands are found whatever their case.
-    $program = strtolower((string) preg_replace('/\.(php|phar)$/i', '', basename($script)));
+    // A link may give a program another name, so its own counts too.
+    $programs = [];
+    foreach ([$script, $real === false ? $script : $real] as $path) {
+        $programs[] = strtolower((string) preg_replace('/\.(php|phar)$/i', '', basename($path)));
+    }
+    $programs = array_values(array_unique($programs));
     $command = null;
     $testingEnv = getenv('APP_ENV') === 'testing';
     for ($i = 1; $i < count($argv); $i++) {
@@ -169,12 +174,14 @@
         }
         return false;
     };
-    if ($names($rules['refused'][$program] ?? [])) {
-        $fail("`$program $command` is not supported yet: it would use the development data");
+    $testing = getenv('RIG_TESTING') !== false || $testingEnv;
+    foreach ($programs as $program) {
+        if ($names($rules['refused'][$program] ?? [])) {
+            $fail("`$program $command` is not supported yet: it would use the development data");
+        }
+        $testing = $testing || in_array($program, $rules['scripts'] ?? [], true)
+            || $names($rules['commands'][$program] ?? []);
     }
-    $testing = getenv('RIG_TESTING') !== false || $testingEnv
-        || in_array($program, $rules['scripts'] ?? [], true)
-        || $names($rules['commands'][$program] ?? []);
 
     if ($record === null || !$record['provisioned']) {
         if ($testing) {
