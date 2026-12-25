@@ -249,6 +249,8 @@ func checkRefusals(t *testing.T, toolchain core.Environment) {
 		t.Errorf("an ordinary command before up: %v", err)
 	}
 	refused(t, unprovisioned, "run `rig up`", "vendor/bin/phpunit")
+	unprovisioned.write(t, ".env", "# rig:begin\nDB_DATABASE=shop\n# rig:end\n")
+	refused(t, unprovisioned, "written for another checkout", "artisan", "migrate:fresh")
 
 	// A checkout rig never looked at, with a shell from one that it did.
 	other := newApp(t, toolchain, core.EnvProcess, true)

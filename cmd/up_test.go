@@ -44,6 +44,9 @@ func TestUpAndDown(t *testing.T) {
 	s.expect(t, 3, "", "up")
 	s.expect(t, 0, "y\n", "approve")
 
+	// The processes get nothing of the shell that ran `up`.
+	s.options.Environ = append(s.options.Environ, "API_TOKEN=secret", "HOME=/home/dev")
+
 	first := []string{
 		"composer install --no-interaction", "php artisan key:generate --ansi", "php artisan migrate --seed",
 	}
@@ -55,6 +58,10 @@ func TestUpAndDown(t *testing.T) {
 	}
 	if got := s.processNames(); !slices.Equal(got, []string{"postgres-18", "queue", "web"}) {
 		t.Errorf("runs %q", got)
+	}
+
+	if !slices.Contains(s.daemon.env, "HOME=/home/dev") || slices.Contains(s.daemon.env, "API_TOKEN=secret") {
+		t.Errorf("the processes got %q", s.daemon.env)
 	}
 
 	// What was done is not done again, and seeding least of all.

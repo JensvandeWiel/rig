@@ -174,10 +174,12 @@ func (a *App) instance(ctx context.Context, p *Project) (Instance, bool, error) 
 	if err != nil {
 		return Instance{}, false, fmt.Errorf("read the registry: %w", err)
 	}
-	// A copied repository keeps its IDs, but is another checkout.
-	if !found || instance.Root != p.Checkout.Root {
+	if !found {
 		return Instance{}, false, nil
 	}
+	// It was found by its IDs and is no copy, so it was moved if the path is
+	// another one.
+	instance.Root = p.Checkout.Root
 	project.ID, instance.ID = projectID, instanceID
 	return instanceOf(p.Config, project, instance), true, nil
 }

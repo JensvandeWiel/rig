@@ -184,6 +184,10 @@
     }
 
     if ($record === null || !$record['provisioned']) {
+        // In file mode .env carries the data it was written for, as in a copy.
+        if (is_file("$root/.env") && strpos((string) file_get_contents("$root/.env"), '# rig:begin') !== false) {
+            $fail("$root/.env was written for another checkout; run `rig up` there");
+        }
         if ($testing) {
             $fail("$root is not set up, so its tests have no database of their own; run `rig up` there");
         }

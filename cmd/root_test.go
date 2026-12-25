@@ -50,6 +50,8 @@ func (r *fakeRunner) Exec(_ context.Context, args, env []string) error {
 
 // fakeDaemon stands for the daemon, with what a test says runs.
 type fakeDaemon struct {
+	// env is what the last started process got.
+	env       []string
 	processes []core.ProcessStatus
 	lines     []core.LogEntry
 }
@@ -59,6 +61,9 @@ func (d *fakeDaemon) Processes(context.Context, string) ([]core.ProcessStatus, e
 }
 
 func (d *fakeDaemon) Start(_ context.Context, spec core.ProcessSpec) error {
+	if spec.Shell != "" {
+		d.env = spec.Env
+	}
 	d.processes = append(d.processes, core.ProcessStatus{Key: spec.Key, State: core.ProcessRunning})
 	return nil
 }

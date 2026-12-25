@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"golang.org/x/term"
 
@@ -18,6 +16,7 @@ import (
 	"github.com/JensvandeWiel/rig/internal/api"
 	"github.com/JensvandeWiel/rig/internal/config"
 	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/envbuild"
 	"github.com/JensvandeWiel/rig/internal/execx"
 	"github.com/JensvandeWiel/rig/internal/framework"
 	"github.com/JensvandeWiel/rig/internal/git"
@@ -111,21 +110,7 @@ func spawn(ctx context.Context, runner execx.Runner, stateDir string) error {
 	if err = os.MkdirAll(stateDir, 0o700); err != nil {
 		return fmt.Errorf("create the state directory: %w", err)
 	}
-	return runner.Detach(ctx, filepath.Join(stateDir, api.LogName), cleanEnv(os.Environ()), self, "daemon")
-}
-
-// cleanEnv keeps what the daemon needs to find its files and tools. What is
-// particular to the shell that happened to start it stays behind, TMPDIR too:
-// that of a "nix develop" shell is removed when the shell ends.
-func cleanEnv(environ []string) []string {
-	keep := []string{
-		"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_CACHE_HOME",
-		"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NIX_PATH", "NIX_PROFILES", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE",
-	}
-	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		return !slices.Contains(keep, name)
-	})
+	return runner.Detach(ctx, filepath.Join(stateDir, api.LogName), envbuild.Clean(os.Environ()), self, "daemon")
 }
 
 // xdgDir returns rig's directory under an XDG base directory.

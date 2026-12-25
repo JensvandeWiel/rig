@@ -25,6 +25,21 @@ func injected(resolved core.Resolved) map[string]string {
 	return out
 }
 
+// Clean keeps of an environment what the daemon and what it runs need to find
+// their files and tools. What is particular to the shell stays behind: its
+// secrets, and TMPDIR too, as that of a "nix develop" shell is removed when the
+// shell ends.
+func Clean(environ []string) []string {
+	keep := []string{
+		"HOME", "USER", "LOGNAME", _path, "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+		"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NIX_PATH", "NIX_PROFILES", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE",
+	}
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return !slices.Contains(keep, name)
+	})
+}
+
 // Merge returns base with the environment applied to it. Inherited managed
 // variables are removed first: they may belong to another checkout.
 func Merge(base []string, resolved core.Resolved) []string {

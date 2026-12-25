@@ -21,10 +21,13 @@ type host struct {
 	output  io.Writer
 }
 
-func (h host) Environ(env core.Resolved) []string { return envbuild.Merge(h.environ, env) }
+// Environ is for the processes, which outlive the shell and get nothing of it.
+func (h host) Environ(env core.Resolved) []string {
+	return envbuild.Merge(envbuild.Clean(h.environ), env)
+}
 
 func (h host) Run(ctx context.Context, dir string, args []string, env core.Resolved) error {
-	return h.runner.Run(ctx, dir, args, h.Environ(env), h.output, h.output)
+	return h.runner.Run(ctx, dir, args, envbuild.Merge(h.environ, env), h.output, h.output)
 }
 
 func (c *cli) upCommand() *cobra.Command {
