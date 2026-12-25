@@ -1,0 +1,9 @@
+php 8.4.29
+node v24.24.0
+bun 1.4.5
+Composer version 2.11.4
+psql (PostgreSQL) 18.7
+Valkey server v=9.2.2
+pdo_pgsql
+pgsql
+redis

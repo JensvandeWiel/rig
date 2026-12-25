@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "minRigVersion": "0.1.0-dev",
+  "settingsHash": "a668563ff07fd95980c02c308da116c947c1412f1f5dabdb040d1059b766bedc",
+  "providers": {
+    "nix": {
+      "inputs": {
+        "nixpkgs": {
+          "type": "github",
+          "owner": "NixOS",
+          "repo": "nixpkgs",
+          "rev": "c6886d43ba48ee635b6fdd0959ce725b4d72efd2",
+          "narHash": "sha256-3JbMOm22c9+edqJPdHHyrNy2zn7h1H2W5NJuYBT8C/M=",
+          "lastModified": 1798117420
+        }
+      },
+      "tools": [
+        {
+          "name": "bun",
+          "version": "1"
+        },
+        {
+          "name": "composer"
+        },
+        {
+          "name": "node",
+          "version": "24"
+        },
+        {
+          "name": "php",
+          "version": "8.4",
+          "extensions": [
+            "pdo_pgsql",
+            "pgsql",
+            "redis"
+          ]
+        },
+        {
+          "name": "postgres",
+          "version": "18"
+        },
+        {
+          "name": "valkey",
+          "version": "9"
+        }
+      ],
+      "systems": {
+        "aarch64-darwin": {
+          "bun": {
+            "version": "1.4.5",
+            "storePath": "/nix/store/wdnyaxrsvnjr4rh21slndp0j1rb0m5n5-bun-1.4.5"
+          },
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/id9xnndfxfybdqhjllawqqa4dylf59l1-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/80nhzv3qfpx48wkpas489783ibqpnmc6-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/kkbwzrpnpcgxzh9nahh03rrx0yz3z935-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/1a643kxb33r5a36b2s77aw9a5fz33gx6-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/zwcg11fzj2qb9jpchv5093cgzb9h2iw3-valkey-9.2.2"
+          }
+        },
+        "aarch64-linux": {
+          "bun": {
+            "version": "1.4.5",
+            "storePath": "/nix/store/f630614aijglkid765r5mnjv66vzr29v-bun-1.4.5"
+          },
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/lfs39bgjz5pc7k73i684js3zdy7gjw05-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/x6wq49p279jv616jm5fr2agzxpj05nw6-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/2fpiqgrpzdhdf0zhv5c6m0g27i684lhq-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/f4ab1nmpr2f3qi7z7724c7n9snv1dd80-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/g1y8c39ccmpwi69cq8g25jkv7cg0d525-valkey-9.2.2"
+          }
+        },
+        "x86_64-linux": {
+          "bun": {
+            "version": "1.4.5",
+            "storePath": "/nix/store/c4559y30sk1q635c7j9al4zxcv6my8i2-bun-1.4.5"
+          },
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/a6zq6n0jn7kk548g610zylinqns9kx21-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/r7mxyf6ff5gsnfsgqinmq0hm11kqx8xb-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/gfbkzipzbp6qwp7118jhyx7959v5hm9l-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/31f27jixfxi2sgb5h5rca6y17s04v5mr-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/yxai12ig42j0x7id7ciadklky1qwga7n-valkey-9.2.2"
+          }
+        }
+      }
+    }
+  }
+}
