@@ -149,6 +149,26 @@ func query(t *testing.T, instance core.Instance, role, database string, statemen
 	return value, nil
 }
 
+// sealed checks that a sealed database takes no client, while rig still works
+// with it.
+func sealed(t *testing.T, driver service.Postgres, server core.ServiceInstance, instance core.Instance) {
+	t.Helper()
+	if err := driver.Seal(t.Context(), server, instance); err != nil {
+		t.Fatal(err)
+	}
+	_, err := query(t, instance, core.RoleDev, instance.Database(), "SELECT 1::text")
+	if err == nil || !strings.Contains(err.Error(), "too many connections") {
+		t.Errorf("a client got into the sealed database: %v", err)
+	}
+	if err = driver.Backup(t.Context(), server, instance, filepath.Join(t.TempDir(), "sealed.dump")); err != nil {
+		t.Errorf("rig cannot back it up: %v", err)
+	}
+	if _, err = query(t, instance, core.RoleAdmin, instance.Database(),
+		"ALTER DATABASE "+instance.Database()+" CONNECTION LIMIT -1", "SELECT 1::text"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 	t.Parallel()
 	s := newServers(t)
@@ -214,6 +234,7 @@ func TestPostgresKeepsTestsAwayFromDevelopmentData(t *testing.T) {
 
 	closedToDevelopment(t, instance, test, test+"_test_1")
 	readerOnlyReads(t, s, driver, server, instance)
+	sealed(t, driver, server, instance)
 
 	// A database the test role made before rig did is taken back.
 	later := instance

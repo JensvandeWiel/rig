@@ -425,6 +425,19 @@ func (u *up) startService(ctx context.Context, s server) error {
 	return nil
 }
 
+// serve runs a database server and waits until it answers, without making
+// anything in it.
+func (u *up) serve(ctx context.Context, s server) error {
+	keeper, ok := s.driver.(DataKeeper)
+	if err := u.launch(ctx, s); err != nil || !ok {
+		return err
+	}
+	ready, cancel := context.WithTimeout(ctx, _serviceTimeout)
+	defer cancel()
+	_, err := keeper.Has(ready, s.instance, s.of)
+	return err
+}
+
 // launch runs a server, without waiting until it answers.
 func (u *up) launch(ctx context.Context, s server) error {
 	// A server that another instance keeps running has its port already.

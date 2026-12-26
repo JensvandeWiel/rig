@@ -179,6 +179,14 @@ func (Postgres) Idle(ctx context.Context, _ core.ServiceInstance, instance core.
 	})
 }
 
+// Seal implements [core.DataKeeper]. A connection limit does not hold for a
+// superuser.
+func (Postgres) Seal(ctx context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	return admin(ctx, instance, func(c *pgx.Conn) error {
+		return exec(ctx, c, "ALTER DATABASE "+identifier(instance.Database())+" CONNECTION LIMIT 0")
+	})
+}
+
 // Empty implements [core.DataKeeper]. Not by force: a client that came since
 // Idle keeps the database.
 func (Postgres) Empty(ctx context.Context, _ core.ServiceInstance, instance core.Instance) error {

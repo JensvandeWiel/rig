@@ -74,6 +74,18 @@ func hasServerPort(ports map[string]int, kind ServiceKind) bool {
 	return false
 }
 
+// mainRoot is where the main checkout of the repository is.
+func (a *App) mainRoot(ctx context.Context, checkout Checkout) (string, error) {
+	trees, err := a.deps.Repository.Trees(ctx, checkout)
+	if err != nil {
+		return "", fmt.Errorf("list the worktrees: %w", err)
+	}
+	if len(trees) == 0 {
+		return "", errors.New("git lists no working tree")
+	}
+	return trees[0].Root, nil
+}
+
 // shared is the server of the project, for an instance with its own. It runs without settings and extensions: those are not this checkout's to
 // decide, and reading data needs none.
 func (u *up) shared(own server) server {
@@ -113,15 +125,9 @@ func (u *up) moveDatabase(ctx context.Context) error {
 	if !ok || exists(readyFile(own)) {
 		return nil
 	}
-	differs, err := u.app.differences(ctx, u.project)
-	if err != nil {
+	if err := u.explainOwnServer(ctx, own); err != nil {
 		return err
 	}
-	why := "Its database is not that of the main checkout"
-	if len(differs) > 0 {
-		why = "Its database " + strings.Join(differs, " and ") + " differ from the main checkout's"
-	}
-	u.opts.Notify(why + ": this worktree gets a server of its own.")
 	// Before the server's directory is made.
 	fresh := !exists(own.instance.Dir)
 	moved, err := u.fetch(ctx, own, keeper)
@@ -130,15 +136,69 @@ func (u *up) moveDatabase(ctx context.Context) error {
 	}
 	// What was noted as seeded was another server's database.
 	if !moved && fresh {
-		delete(u.done, _seedStep)
+		if err = u.record(_seedStep, ""); err != nil {
+			return err
+		}
 	}
 	if err = os.MkdirAll(filepath.Dir(own.instance.Dir), _stateDirPerm); err != nil {
 		return fmt.Errorf("note the move: %w", err)
 	}
+	// Before the shared server's copy goes: a repeat must not load over the data.
 	if err = os.WriteFile(readyFile(own), nil, _stateFilePerm); err != nil {
 		return fmt.Errorf("note the move: %w", err)
 	}
+	if moved {
+		if err = u.dropMoved(ctx, own, keeper); err != nil {
+			return err
+		}
+	}
 	return u.app.stopServers(ctx, u.opts.Supervision, u.instance.ProjectID, u.instance.ID)
+}
+
+func (u *up) explainOwnServer(ctx context.Context, own server) error {
+	differs, err := u.app.differences(ctx, u.project)
+	if err != nil {
+		return err
+	}
+	why := "This worktree keeps a database server of its own"
+	if len(differs) > 0 {
+		why = "Its database " + strings.Join(differs, " and ") +
+			" differ from the main checkout's: this worktree gets a server of its own"
+	}
+	u.opts.Notify(why + ".")
+	others, err := otherVersions(own)
+	if len(others) > 0 {
+		u.opts.Notify("Its data of the other version stays in " + strings.Join(others, ", ") + ".")
+	}
+	return err
+}
+
+// otherVersions lists the directories of the instance's own servers of other
+// major versions, whose data the server binary at hand cannot read.
+func otherVersions(own server) ([]string, error) {
+	pattern := filepath.Join(filepath.Dir(own.instance.Dir), own.driver.Kind().String()+"-*")
+	found, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", pattern, err)
+	}
+	return slices.DeleteFunc(found, func(dir string) bool {
+		return dir == own.instance.Dir || filepath.Ext(dir) != ""
+	}), nil
+}
+
+// dropMoved removes from the shared server what the instance's own server has
+// now. A client that came after all keeps it there.
+func (u *up) dropMoved(ctx context.Context, own server, keeper DataKeeper) error {
+	shared := u.shared(own)
+	// Not by force, unlike Drop, which then takes the test databases.
+	err := keeper.Empty(ctx, shared.instance, shared.of)
+	if err == nil {
+		err = keeper.Drop(ctx, shared.instance, shared.of)
+	}
+	if err != nil {
+		u.opts.Notify("What was moved is still on the shared server too: " + err.Error())
+	}
+	return keepNewest(u.app.backupDir(u.instance.ProjectID, u.instance.Slug))
 }
 
 // fetch takes the instance's data off the shared server, and reports whether
@@ -155,15 +215,20 @@ func (u *up) fetch(ctx context.Context, own server, keeper DataKeeper) (bool, er
 	}
 	ready, cancel := context.WithTimeout(ctx, _serviceTimeout)
 	defer cancel()
-	// Before anything there is made: a database that is here already stays.
-	if _, err := keeper.Clone(ready, shared.instance, instance, DefaultSnapshot); err != nil {
-		return false, err
+	// Only for a new worktree. A database that is here already stays.
+	if u.done[_seedStep] == "" {
+		if _, err := keeper.Clone(ready, shared.instance, instance, DefaultSnapshot); err != nil {
+			return false, err
+		}
 	}
 	has, err := keeper.Has(ready, shared.instance, instance)
 	if err != nil || !has {
 		return false, err
 	}
-	// What such a client writes from now on would be left behind.
+	// What a client writes during the move would be left behind.
+	if err = keeper.Seal(ctx, shared.instance, instance); err != nil {
+		return false, err
+	}
 	if err = keeper.Idle(ctx, shared.instance, instance); err != nil {
 		return false, err
 	}
@@ -195,13 +260,7 @@ func (u *up) fetch(ctx context.Context, own server, keeper DataKeeper) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if err = u.record(_seedStep, key); err != nil {
-		return false, err
-	}
-	if err = keeper.Drop(ctx, shared.instance, instance); err != nil {
-		return false, fmt.Errorf("drop what was moved: %w", err)
-	}
-	return true, keepNewest(backups)
+	return true, u.record(_seedStep, key)
 }
 
 // dump backs the instance's data on a server up into a new file in dir.

@@ -143,7 +143,16 @@ func TestWorktreeWithOtherDatabaseSettings(t *testing.T) {
 	change(string(before) + "\n[services.postgres.settings]\nmax_connections = 5\n")
 
 	s.dropped = nil
+	ready := filepath.Join(filepath.Dir(main), "state", "instances", "*", "postgres-18.ready")
+	// The shared copy goes only once the move is noted: a repeat must not load
+	// over what the worktree has by then.
+	s.dropping = func() {
+		if found, _ := filepath.Glob(ready); len(found) != 1 {
+			t.Error("dropped before the move was noted")
+		}
+	}
 	ran := s.up(t)
+	s.dropping = nil
 	if !strings.Contains(s.stderr.String(), "settings differ from the main checkout's") {
 		t.Errorf("up said %q", &s.stderr)
 	}
@@ -179,10 +188,66 @@ func TestWorktreeWithOtherDatabaseSettings(t *testing.T) {
 			t.Errorf("the shared server runs on: %v", s.processNames())
 		}
 	}
+	removeKeepingOtherVersions(t, s, main, ready)
+}
+
+// removeKeepingOtherVersions removes the worktree, which also has data of
+// another major version that no backup has.
+func removeKeepingOtherVersions(t *testing.T, s *session, main, ready string) {
+	t.Helper()
+	found, err := filepath.Glob(ready)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("own servers %v: %v", found, err)
+	}
+	other := filepath.Join(filepath.Dir(found[0]), "postgres-17")
+	if err = os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	s.dropped = nil
 	s.options.Dir = main
 	s.expect(t, 0, "", "wt", "rm", "one", "--force")
 	if !slices.Contains(s.dropped, "shop__one") {
 		t.Errorf("dropped %v", s.dropped)
+	}
+	kept, err := filepath.Glob(filepath.Join(filepath.Dir(main), "state", "backups", "*", "one", "postgres-17-*"))
+	if err != nil || len(kept) != 1 {
+		t.Errorf("the data of the other version: %v %v", kept, err)
+	}
+}
+
+func TestPruneFromAWorktreeWithAnotherVersion(t *testing.T) {
+	t.Parallel()
+	s := committed(t)
+	main := s.options.Dir
+	s.up(t)
+	s.expect(t, 0, "", "wt", "add", "gone")
+	s.expect(t, 0, "", "wt", "add", "newer")
+	gone := filepath.Join(filepath.Dir(main), "shop-gone")
+
+	s.options.Dir = filepath.Join(filepath.Dir(main), "shop-newer")
+	data, err := os.ReadFile(filepath.Join(s.options.Dir, "rig.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(data), "18", "17", 1)
+	if changed == string(data) {
+		t.Fatalf("no version to change in %s", data)
+	}
+	s.write(t, "rig.toml", changed)
+	s.options.Interactive = func() bool { return true }
+	s.expect(t, 0, "", "lock")
+	s.expect(t, 0, "y\n", "approve")
+	s.up(t)
+
+	s.daemon.processes = nil
+	if err = os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	s.dropped = nil
+	s.expect(t, 0, "", "wt", "prune", "--json")
+	// Backed up from the main checkout's server, where it is.
+	if got := s.stdout.String(); !strings.Contains(got, `.dump"`) || !slices.Contains(s.dropped, "shop__gone") {
+		t.Errorf("pruned %q, dropped %v", got, s.dropped)
 	}
 }

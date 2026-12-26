@@ -34,6 +34,9 @@ type DataKeeper interface {
 	// Has waits until the server answers, and reports whether the instance has
 	// development data there.
 	Has(ctx context.Context, server ServiceInstance, instance Instance) (bool, error)
+	// Seal keeps every client but rig from connecting to the development data
+	// from now on.
+	Seal(ctx context.Context, server ServiceInstance, instance Instance) error
 	// Idle fails while a client that rig did not start uses the development
 	// data.
 	Idle(ctx context.Context, server ServiceInstance, instance Instance) error

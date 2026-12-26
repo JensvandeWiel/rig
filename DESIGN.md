@@ -472,7 +472,8 @@ backing up their databases.
   - Its data moves there once, by dump and restore, after a backup. A new worktree gets the `default` snapshot the
     same way. Data does not cross major versions: with another major the database starts empty and is seeded.
   - `db restore <name>` also loads a snapshot of the shared server. A snapshot made in such a worktree stays there.
-  - `prune` leaves data alone that the main checkout's server binary cannot read, and says where it is.
+  - While data moves, only `rig` can connect to it.
+  - `wt rm` and `prune` keep data of another major version, which they cannot back up, in the backup folder.
 - A project server runs while any of its instances is up. `down` stops it only when the last one stops.
 - Tests use their own Valkey database numbers (`REDIS_DB=2`, `REDIS_CACHE_DB=3`), so flushing or queueing in
   tests never touches development data.

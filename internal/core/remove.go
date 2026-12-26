@@ -100,11 +100,21 @@ func (a *App) RemoveWorktree(ctx context.Context, dir, name string, opts RemoveO
 // Prune removes the data of worktrees of this project whose folder is gone,
 // after backing up their development databases.
 func (a *App) Prune(ctx context.Context, dir string, opts RemoveOptions) ([]Removed, error) {
-	project, err := a.Load(ctx, dir)
+	checkout, err := a.deps.Repository.Find(ctx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("find the checkout: %w", err)
+	}
+	// The data of a worktree that is gone is on the main checkout's server, or
+	// was made with its server binary.
+	main, err := a.mainRoot(ctx, checkout)
 	if err != nil {
 		return nil, err
 	}
-	env, err := a.Environment(ctx, dir)
+	project, err := a.Load(ctx, main)
+	if err != nil {
+		return nil, err
+	}
+	env, err := a.Environment(ctx, main)
 	if err != nil {
 		return nil, err
 	}
@@ -127,14 +137,6 @@ func (a *App) Prune(ctx context.Context, dir string, opts RemoveOptions) ([]Remo
 			app: a, project: project, env: env, instance: instanceOf(project.Config, shared, record),
 		}}
 		data.instance = data.u.instance
-		kept, keptErr := data.unreadable()
-		if keptErr != nil {
-			return out, keptErr
-		}
-		if kept != "" {
-			opts.Notify("Kept " + record.Slug + ": the main checkout cannot read its database in " + kept + ".")
-			continue
-		}
 		// What still runs there would write what the backup does not have.
 		if err = opts.Supervision.Stop(ctx, record.ID); err != nil {
 			return out, fmt.Errorf("stop the processes: %w", err)
@@ -265,7 +267,47 @@ func (a *App) dataOf(ctx context.Context, checkout Checkout) (*instanceData, err
 	if !ok {
 		return nil, errNoData
 	}
-	return &instanceData{u: &up{app: a, project: project, instance: instance, env: env}, instance: instance}, nil
+	out := &instanceData{u: &up{app: a, project: project, instance: instance, env: env}, instance: instance}
+	if instance.OwnDatabase {
+		return out, nil
+	}
+	return out, out.onMainServer(ctx, checkout)
+}
+
+// onMainServer looks at the data of a worktree that shares the database server
+// as the main checkout configures it, whatever the worktree says by now.
+func (d *instanceData) onMainServer(ctx context.Context, checkout Checkout) error {
+	a := d.u.app
+	if _, ok := databaseServer(d.u.project.Config); !ok {
+		return nil
+	}
+	main, err := a.mainRoot(ctx, checkout)
+	if err != nil || main == checkout.Root {
+		return err
+	}
+	project, err := a.Load(ctx, main)
+	if err != nil {
+		return err
+	}
+	if _, ok := databaseServer(project.Config); !ok {
+		return nil
+	}
+	env, err := a.Environment(ctx, main)
+	if err != nil {
+		return err
+	}
+	record, _, err := a.deps.Registry.Record(ctx, d.instance.ID)
+	if err != nil {
+		return fmt.Errorf("read the registry: %w", err)
+	}
+	shared, _, err := a.deps.Registry.Record(ctx, d.instance.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read the registry: %w", err)
+	}
+	shared.ID = d.instance.ProjectID
+	d.instance = instanceOf(project.Config, shared, record)
+	d.u.project, d.u.env, d.u.instance = project, env, d.instance
+	return nil
 }
 
 // keepers starts the servers that hold data of the instance.
@@ -284,7 +326,11 @@ func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]serve
 		// A backup needs no settings or extensions, and the shared server's are
 		// the main checkout's.
 		s.instance.Service.Extensions, s.instance.Service.Settings = nil, nil
-		if err := d.u.startService(ctx, s); err != nil {
+		// Nothing was ever made here.
+		if !exists(s.instance.Dir) {
+			continue
+		}
+		if err := d.u.serve(ctx, s); err != nil {
 			return nil, fmt.Errorf("start %s: %w", s.key.Name, err)
 		}
 		out = append(out, s)
@@ -328,6 +374,13 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 		if !ok {
 			continue
 		}
+		has, hasErr := keeper.Has(ctx, s.instance, s.of)
+		if hasErr != nil || !has {
+			if hasErr == nil {
+				opts.Notify("There is no database " + s.of.Database() + " to back up.")
+			}
+			return "", hasErr
+		}
 		file += _dumpExt
 		opts.Notify("Backing up " + d.instance.Database() + " ...")
 		if err = keeper.Backup(ctx, s.instance, s.of, file); err != nil {
@@ -336,7 +389,7 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 		return file, nil
 	}
 	// Without a database server the data is a file of the checkout.
-	if a.deps.BackupSQLite == nil {
+	if _, ok := databaseServer(d.u.project.Config); ok || a.deps.BackupSQLite == nil {
 		return "", nil
 	}
 	file += _sqliteExt
@@ -349,20 +402,29 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 
 func backupName() string { return time.Now().UTC().Format(_backupTime) }
 
-// unreadable is the data of the instance's own server that the server binary at
-// hand cannot read: that of another major version. It returns "" when there is
-// none.
-func (d *instanceData) unreadable() (string, error) {
+// keepOtherVersions moves the data of the instance's own servers of other major
+// versions to its backups.
+func (d *instanceData) keepOtherVersions(opts RemoveOptions) error {
 	own, _, ok := d.u.ownDatabase()
-	if !ok || exists(own.instance.Dir) {
-		return "", nil
+	if !ok {
+		return nil
 	}
-	kind := own.driver.Kind().String()
-	others, err := filepath.Glob(filepath.Join(filepath.Dir(own.instance.Dir), kind+"-*[0-9]"))
-	if err != nil || len(others) == 0 {
-		return "", err
+	others, err := otherVersions(own)
+	if err != nil {
+		return err
 	}
-	return others[0], nil
+	dir := d.u.app.backupDir(d.instance.ProjectID, d.instance.Slug)
+	for _, data := range others {
+		kept := filepath.Join(dir, filepath.Base(data)+"-"+backupName())
+		if err = os.MkdirAll(dir, _stateDirPerm); err != nil {
+			return fmt.Errorf("make the backup folder: %w", err)
+		}
+		if err = os.Rename(data, kept); err != nil {
+			return fmt.Errorf("keep %s: %w", data, err)
+		}
+		opts.Notify("Kept the data of another version in " + kept + ".")
+	}
+	return nil
 }
 
 // backups lists the backups in a folder, oldest first. What SQLite kept beside
@@ -425,6 +487,10 @@ func (d *instanceData) discard(ctx context.Context, opts RemoveOptions) error {
 	}
 	if err = opts.Supervision.Stop(ctx, d.instance.ID); err != nil {
 		return fmt.Errorf("stop the processes: %w", err)
+	}
+	// What no backup has is not deleted.
+	if err = d.keepOtherVersions(opts); err != nil {
+		return err
 	}
 	for _, kind := range []string{"instances", "logs"} {
 		if err = os.RemoveAll(filepath.Join(a.deps.StateDir, kind, d.instance.ID)); err != nil {

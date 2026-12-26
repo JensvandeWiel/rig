@@ -109,6 +109,8 @@ type fakeDriver struct {
 	dropped *[]string
 	// backedUp is told when a backup is made.
 	backedUp func(core.Instance)
+	// dropping is told when data is about to be dropped.
+	dropping func()
 }
 
 func held(instance core.Instance, name string) string {
@@ -142,6 +144,8 @@ func (d fakeDriver) Backup(_ context.Context, _ core.ServiceInstance, instance c
 func (d fakeDriver) Has(_ context.Context, _ core.ServiceInstance, instance core.Instance) (bool, error) {
 	return d.held[held(instance, instance.Database())], nil
 }
+
+func (fakeDriver) Seal(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
 func (fakeDriver) Idle(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
@@ -184,6 +188,9 @@ func (fakeDriver) Shell(core.ServiceInstance, core.Instance) ([]string, []string
 }
 
 func (d fakeDriver) Drop(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	if d.dropping != nil {
+		d.dropping()
+	}
 	delete(d.held, held(instance, instance.Database()))
 	if d.dropped != nil {
 		*d.dropped = append(*d.dropped, instance.Database())
@@ -200,6 +207,8 @@ type session struct {
 	dropped []string
 	// writing are the processes that still ran while a backup was made.
 	writing []string
+	// dropping is what a test looks at when data is about to be dropped.
+	dropping func()
 }
 
 func (s *session) backedUp(instance core.Instance) {
@@ -239,7 +248,14 @@ func newSession(t *testing.T) *session {
 			Frameworks: []core.Framework{framework.Laravel{}},
 			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
 			Services: []core.ServiceDriver{
-				fakeDriver{held: map[string]bool{}, dropped: &s.dropped, backedUp: s.backedUp},
+				fakeDriver{
+					held: map[string]bool{}, dropped: &s.dropped, backedUp: s.backedUp,
+					dropping: func() {
+						if s.dropping != nil {
+							s.dropping()
+						}
+					},
+				},
 			},
 			Version:  cmd.Version,
 			StateDir: filepath.Join(dir, "state"),

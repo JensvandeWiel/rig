@@ -213,6 +213,10 @@ func checkOwnServer(t *testing.T, m *machine, state, cache string) {
 		t.Errorf("seeded over moved data:\n%s", output)
 	}
 	users(moving, withIt, "moving to its own server")
+	// What kept others out while it moved did not come along.
+	if got := sql(moving, "select datconnlimit from pg_database where datname = current_database()"); got != "-1" {
+		t.Errorf("connection limit of the moved database %s", got)
+	}
 	if got := sql(moving, limit); got != "42" {
 		t.Errorf("max_connections of the worktree %s", got)
 	}
