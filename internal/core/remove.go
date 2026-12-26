@@ -127,6 +127,14 @@ func (a *App) Prune(ctx context.Context, dir string, opts RemoveOptions) ([]Remo
 			app: a, project: project, env: env, instance: instanceOf(project.Config, shared, record),
 		}}
 		data.instance = data.u.instance
+		kept, keptErr := data.unreadable()
+		if keptErr != nil {
+			return out, keptErr
+		}
+		if kept != "" {
+			opts.Notify("Kept " + record.Slug + ": the main checkout cannot read its database in " + kept + ".")
+			continue
+		}
 		// What still runs there would write what the backup does not have.
 		if err = opts.Supervision.Stop(ctx, record.ID); err != nil {
 			return out, fmt.Errorf("stop the processes: %w", err)
@@ -268,8 +276,13 @@ func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]serve
 		if _, ok := s.driver.(DataKeeper); !ok {
 			continue
 		}
-		// A worktree may differ from the main checkout, whose server this is, and
-		// a backup needs neither.
+		// Data that has not moved to the instance's own server yet is still on
+		// the shared one.
+		if s.own && !exists(readyFile(s)) && exists(d.u.shared(s).instance.Dir) {
+			s = d.u.shared(s)
+		}
+		// A backup needs no settings or extensions, and the shared server's are
+		// the main checkout's.
 		s.instance.Service.Extensions, s.instance.Service.Settings = nil, nil
 		if err := d.u.startService(ctx, s); err != nil {
 			return nil, fmt.Errorf("start %s: %w", s.key.Name, err)
@@ -305,7 +318,7 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 	if err := os.MkdirAll(dir, _stateDirPerm); err != nil {
 		return "", fmt.Errorf("make the backup folder: %w", err)
 	}
-	file := filepath.Join(dir, time.Now().UTC().Format(_backupTime))
+	file := filepath.Join(dir, backupName())
 	servers, err := d.keepers(ctx, opts)
 	if err != nil {
 		return "", err
@@ -317,7 +330,7 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 		}
 		file += _dumpExt
 		opts.Notify("Backing up " + d.instance.Database() + " ...")
-		if err = keeper.Backup(ctx, s.instance, d.instance, file); err != nil {
+		if err = keeper.Backup(ctx, s.instance, s.of, file); err != nil {
 			return "", err
 		}
 		return file, nil
@@ -332,6 +345,24 @@ func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, er
 		return "", err
 	}
 	return file, nil
+}
+
+func backupName() string { return time.Now().UTC().Format(_backupTime) }
+
+// unreadable is the data of the instance's own server that the server binary at
+// hand cannot read: that of another major version. It returns "" when there is
+// none.
+func (d *instanceData) unreadable() (string, error) {
+	own, _, ok := d.u.ownDatabase()
+	if !ok || exists(own.instance.Dir) {
+		return "", nil
+	}
+	kind := own.driver.Kind().String()
+	others, err := filepath.Glob(filepath.Join(filepath.Dir(own.instance.Dir), kind+"-*[0-9]"))
+	if err != nil || len(others) == 0 {
+		return "", err
+	}
+	return others[0], nil
 }
 
 // backups lists the backups in a folder, oldest first. What SQLite kept beside
@@ -388,7 +419,7 @@ func (d *instanceData) discard(ctx context.Context, opts RemoveOptions) error {
 		if !ok {
 			continue
 		}
-		if err = keeper.Drop(ctx, s.instance, d.instance); err != nil {
+		if err = keeper.Drop(ctx, s.instance, s.of); err != nil {
 			return fmt.Errorf("drop the data of %s: %w", d.instance.Slug, err)
 		}
 	}

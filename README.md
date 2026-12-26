@@ -47,10 +47,12 @@ repeats only the steps whose input changed.
 `worktree.copy` from there. It has its own databases, Valkey and ports, and runs
 beside the others.
 
-The database server itself is shared with the main checkout, so its extensions
-and settings are those of the main checkout's `rig.toml`. In a worktree where
-they differ, `rig up` stops with a message that says so. Another major version of
-the database may differ: it gets a server of its own.
+Worktrees share the database server of the main checkout. A worktree whose
+database version, extensions or settings differ from the main checkout's
+`rig.toml` gets a server of its own, and keeps it until it is removed. `rig up`
+moves its data there after backing it up; with another major version the database
+starts empty and is seeded. Such a worktree can restore the project's snapshots,
+but a snapshot made there stays there.
 
 `rig wt rm` backs up the development database, drops the worktree's databases and
 removes its folder; the branch stays. It refuses a worktree with changes that are

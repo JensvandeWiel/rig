@@ -312,9 +312,8 @@ them. `[php.ini]` and `[services.<name>.settings]` hold plain key and value pair
   `CREATE EXTENSION` as superuser in `template1`, so every new database has them, including Laravel's parallel
   test databases, and also in existing databases when the list grows. Removing one never drops it. Extensions that
   need `shared_preload_libraries` are set up by `rig`, not by the user.
-- **Server scope:** database settings and extensions apply to a whole server, and the main checkout decides them.
-  In a worktree whose extensions or settings differ from the main checkout's `rig.toml`, `up` and the `db` commands
-  that change data fail with a message that says so. Another major version may differ: it gets its own server.
+- **Server scope:** database settings and extensions apply to a whole server, and the main checkout decides those
+  of the server the project shares (section 8). A worktree that differs gets a server of its own.
   Changing the main checkout's settings restarts its server after saying so.
 - **Protected keys** are an error: ports, listen addresses, sockets, data and log paths, authentication, TLS and CA
   paths, the PHP guard, `open_basedir`, and anything that loads code or runs a command (`extension`,
@@ -461,13 +460,19 @@ backing up their databases.
 
 | Service | Server | Per instance |
 | --- | --- | --- |
-| PostgreSQL | One per project and major version | Database, test database |
-| MySQL | One per project and major version | Database, test database |
+| PostgreSQL | One per project; a worktree that differs has its own | Database, test database |
+| MySQL | One per project; a worktree that differs has its own | Database, test database |
 | Valkey | **One process per instance** | Everything |
 | Mailpit | One, shared by all projects, from the `rig` release's nixpkgs | Nothing. One inbox. |
 
-- The database server binary comes from the main checkout's `rig.lock`. A worktree that locks another major gets
-  its own server, starting empty (clones cannot cross servers). A patch difference is reported by `status`.
+- The database server binary comes from the main checkout's `rig.lock`. A patch difference is reported by `status`.
+- A worktree whose database major version, extensions or settings differ from the main checkout's `rig.toml` gets
+  **its own server**, and `up` says so. It keeps it until the worktree is removed, also when it matches again, so
+  that data never moves back and forth unseen.
+  - Its data moves there once, by dump and restore, after a backup. A new worktree gets the `default` snapshot the
+    same way. Data does not cross major versions: with another major the database starts empty and is seeded.
+  - `db restore <name>` also loads a snapshot of the shared server. A snapshot made in such a worktree stays there.
+  - `prune` leaves data alone that the main checkout's server binary cannot read, and says where it is.
 - A project server runs while any of its instances is up. `down` stops it only when the last one stops.
 - Tests use their own Valkey database numbers (`REDIS_DB=2`, `REDIS_CACHE_DB=3`), so flushing or queueing in
   tests never touches development data.

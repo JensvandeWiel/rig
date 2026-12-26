@@ -62,6 +62,10 @@ type Instance struct {
 	Root string
 	// Slug is empty for the main checkout.
 	Slug string
+	// OwnDatabase says that the instance does not use the database server the
+	// project shares, whose port is SharedPort.
+	OwnDatabase bool
+	SharedPort  int
 	// Ports has the PORT_* variables, and one port for each service.
 	Ports map[string]int
 	// Secrets has a password for each database role and for Valkey.
@@ -136,7 +140,14 @@ func instanceOf(cfg Config, project, instance Record) Instance {
 	maps.Copy(out.Secrets, project.Secrets)
 	maps.Copy(out.Secrets, instance.Secrets)
 	if kind, ok := databaseServer(cfg); ok {
-		out.Ports[kind.String()] = project.Ports[serverPortName(kind, cfg.Services[kind].Version)]
+		name := serverPortName(kind, cfg.Services[kind].Version)
+		out.SharedPort = project.Ports[name]
+		out.Ports[kind.String()] = out.SharedPort
+		// A port of its own means a server of its own.
+		if out.OwnDatabase = hasServerPort(instance.Ports, kind); out.OwnDatabase {
+			out.Ports[kind.String()] = instance.Ports[name]
+		}
+		maps.DeleteFunc(out.Ports, func(port string, _ int) bool { return strings.HasPrefix(port, kind.String()+"-") })
 	}
 	return out
 }
@@ -232,19 +243,39 @@ func (a *App) records(ctx context.Context, p *Project, projectID, instanceID str
 	}
 
 	cfg := p.Config
-	var projectPorts []string
 	instancePorts := portNames(cfg)
-	if kind, ok := databaseServer(cfg); ok {
-		projectPorts = append(projectPorts, serverPortName(kind, cfg.Services[kind].Version))
-		for _, role := range []string{RoleAdmin, RoleDev, RoleTest, RoleRead} {
-			addSecret(project.Secrets, role)
-		}
+	projectPorts, own, err := a.databasePorts(ctx, p, project, instance)
+	if err != nil {
+		return out, err
 	}
+	instancePorts = append(instancePorts, own...)
 	if _, ok := cfg.Services[ServiceValkey]; ok {
 		instancePorts = append(instancePorts, ServiceValkey.String())
 		addSecret(instance.Secrets, SecretValkey)
 	}
 	return out, a.addPorts(ctx, map[*Record][]string{project: projectPorts, instance: instancePorts})
+}
+
+// databasePorts names the ports of the database server that the project and the
+// instance need, and gives the project its roles.
+func (a *App) databasePorts(ctx context.Context, p *Project, project, instance *Record) ([]string, []string, error) {
+	kind, ok := databaseServer(p.Config)
+	if !ok {
+		return nil, nil, nil
+	}
+	for _, role := range []string{RoleAdmin, RoleDev, RoleTest, RoleRead} {
+		addSecret(project.Secrets, role)
+	}
+	name := serverPortName(kind, p.Config.Services[kind].Version)
+	differs, err := a.differences(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Once its own, it stays so: data does not move back.
+	if len(differs) > 0 || hasServerPort(instance.Ports, kind) {
+		return []string{name}, []string{name}, nil
+	}
+	return []string{name}, nil, nil
 }
 
 // freeName returns name, with a number when another project has it.

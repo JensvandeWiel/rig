@@ -31,6 +31,9 @@ type DataKeeper interface {
 	Backup(ctx context.Context, server ServiceInstance, instance Instance, file string) error
 	// Drop deletes all of the instance's data, test data included.
 	Drop(ctx context.Context, server ServiceInstance, instance Instance) error
+	// Has waits until the server answers, and reports whether the instance has
+	// development data there.
+	Has(ctx context.Context, server ServiceInstance, instance Instance) (bool, error)
 	// Idle fails while a client that rig did not start uses the development
 	// data.
 	Idle(ctx context.Context, server ServiceInstance, instance Instance) error

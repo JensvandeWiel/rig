@@ -148,7 +148,7 @@ func (a *App) Up(ctx context.Context, dir string, opts UpOptions) (Running, erro
 }
 
 func (u *up) run(ctx context.Context, dir string) error {
-	if err := u.check(ctx); err != nil {
+	if err := u.check(); err != nil {
 		return err
 	}
 	var err error
@@ -164,6 +164,9 @@ func (u *up) run(ctx context.Context, dir string) error {
 	}
 	setup := u.project.Framework.Setup(u.project.Config)
 	if err = u.envFile(setup); err != nil {
+		return err
+	}
+	if err = u.moveDatabase(ctx); err != nil {
 		return err
 	}
 	if err = u.startServices(ctx); err != nil {
@@ -246,14 +249,14 @@ func (a *App) isService(name string) bool {
 }
 
 // check refuses what `up` cannot do yet, before it changes anything.
-func (u *up) check(ctx context.Context) error {
+func (u *up) check() error {
 	if _, ok := u.project.Config.Services[ServiceMySQL]; ok {
 		return ConfigErrorf("services.mysql is not supported yet")
 	}
 	if _, ok := u.project.Config.Services[ServiceMailpit]; ok {
 		u.opts.Notify("Mailpit is not supported yet: mail is not caught.")
 	}
-	return u.app.sharedDatabase(ctx, u.project)
+	return nil
 }
 
 // stop ends what runs for this checkout, so that everything starts with the
@@ -353,17 +356,23 @@ func (u *up) servers() []server {
 			continue
 		}
 		owner, name, dir := u.instance.ID, driver.Kind().String(), "instances"
+		folder, own := name, false
 		if kind, isDatabase := databaseServer(cfg); isDatabase && kind == driver.Kind() {
+			folder, own = serverPortName(kind, service.Version), u.instance.OwnDatabase
 			// One server for each project and major version.
-			owner, name, dir = u.instance.ProjectID, serverPortName(kind, service.Version), "projects"
+			if !own {
+				owner, name, dir = u.instance.ProjectID, folder, "projects"
+			}
 		}
 		out = append(out, server{
 			driver: driver,
+			own:    own,
+			of:     u.instance,
 			key:    ProcessKey{Instance: owner, Name: name},
 			port:   u.instance.Ports[driver.Kind().String()],
 			instance: ServiceInstance{
 				Service:   service,
-				Dir:       filepath.Join(u.app.deps.StateDir, dir, owner, name),
+				Dir:       filepath.Join(u.app.deps.StateDir, dir, owner, folder),
 				Toolchain: u.env.Toolchain,
 			},
 		})
@@ -372,7 +381,11 @@ func (u *up) servers() []server {
 }
 
 type server struct {
-	driver   ServiceDriver
+	driver ServiceDriver
+	// own says that it is a database server of one instance.
+	own bool
+	// of is the instance as this server sees it.
+	of       Instance
 	key      ProcessKey
 	port     int
 	instance ServiceInstance
@@ -397,33 +410,41 @@ func (u *up) startServices(ctx context.Context) error {
 }
 
 func (u *up) startService(ctx context.Context, s server) error {
+	if err := u.launch(ctx, s); err != nil {
+		return err
+	}
+	ready, cancel := context.WithTimeout(ctx, _serviceTimeout)
+	defer cancel()
+	if err := u.cloneData(ready, s); err != nil {
+		return err
+	}
+	if err := s.driver.Provision(ready, s.instance, s.of); err != nil {
+		log := filepath.Join(u.app.deps.StateDir, "logs", s.key.Instance, s.key.Name+".log")
+		return &Error{Code: CodeProvider, Message: err.Error(), Next: "look at " + log}
+	}
+	return nil
+}
+
+// launch runs a server, without waiting until it answers.
+func (u *up) launch(ctx context.Context, s server) error {
 	// A server that another instance keeps running has its port already.
 	running, err := u.opts.Supervision.Processes(ctx, s.key.Instance)
 	if err != nil {
 		return err
 	}
-	runs := slices.ContainsFunc(running, func(p ProcessStatus) bool { return p.Key == s.key })
-	if !runs && !u.app.portFree(ctx, s.port) {
+	if !runs(running, s.key) && !u.app.portFree(ctx, s.port) {
 		return portTaken(s.port)
 	}
-	spec, err := s.driver.Prepare(ctx, s.instance, u.instance)
+	spec, err := s.driver.Prepare(ctx, s.instance, s.of)
 	if err != nil {
 		return err
 	}
 	spec.Key = s.key
-	if err = u.opts.Supervision.Start(ctx, spec); err != nil {
-		return err
-	}
-	ready, cancel := context.WithTimeout(ctx, _serviceTimeout)
-	defer cancel()
-	if err = u.cloneData(ready, s); err != nil {
-		return err
-	}
-	if err = s.driver.Provision(ready, s.instance, u.instance); err != nil {
-		log := filepath.Join(u.app.deps.StateDir, "logs", s.key.Instance, s.key.Name+".log")
-		return &Error{Code: CodeProvider, Message: err.Error(), Next: "look at " + log}
-	}
-	return nil
+	return u.opts.Supervision.Start(ctx, spec)
+}
+
+func runs(running []ProcessStatus, key ProcessKey) bool {
+	return slices.ContainsFunc(running, func(p ProcessStatus) bool { return p.Key == key })
 }
 
 func portTaken(port int) error {

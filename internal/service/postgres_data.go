@@ -199,6 +199,20 @@ func inUse(database, detail string) error {
 	}
 }
 
+// Has implements [core.DataKeeper].
+func (Postgres) Has(ctx context.Context, _ core.ServiceInstance, instance core.Instance) (bool, error) {
+	var found bool
+	// The server may have only just started.
+	err := until(ctx, "PostgreSQL", func(ctx context.Context) error {
+		return admin(ctx, instance, func(c *pgx.Conn) error {
+			var failed error
+			found, failed = databaseExists(ctx, c, instance.Database())
+			return failed
+		})
+	})
+	return found, err
+}
+
 // HasSnapshot implements [core.DataKeeper].
 func (Postgres) HasSnapshot(
 	ctx context.Context, _ core.ServiceInstance, instance core.Instance, name string,

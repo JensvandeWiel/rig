@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -102,47 +103,80 @@ func (d *fakeDaemon) Logs(
 
 // fakeDriver stands for a PostgreSQL server.
 type fakeDriver struct {
+	// held is what the servers have, as "port/name".
+	held map[string]bool
 	// dropped collects the databases that were dropped.
 	dropped *[]string
 	// backedUp is told when a backup is made.
 	backedUp func(core.Instance)
 }
 
+func held(instance core.Instance, name string) string {
+	return strconv.Itoa(instance.Ports["postgres"]) + "/" + name
+}
+
 func (fakeDriver) Kind() core.ServiceKind             { return core.ServicePostgres }
 func (fakeDriver) CheckSettings(map[string]any) error { return nil }
 
-func (fakeDriver) Prepare(context.Context, core.ServiceInstance, core.Instance) (core.ProcessSpec, error) {
-	return core.ProcessSpec{Args: []string{"postgres"}}, nil
+func (fakeDriver) Prepare(
+	_ context.Context, server core.ServiceInstance, _ core.Instance,
+) (core.ProcessSpec, error) {
+	return core.ProcessSpec{Args: []string{"postgres"}}, os.MkdirAll(server.Dir, 0o700)
 }
 
-func (fakeDriver) Provision(context.Context, core.ServiceInstance, core.Instance) error { return nil }
+func (d fakeDriver) Provision(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	d.held[held(instance, instance.Database())] = true
+	return nil
+}
 
 func (d fakeDriver) Backup(_ context.Context, _ core.ServiceInstance, instance core.Instance, file string) error {
+	if !d.held[held(instance, instance.Database())] {
+		return errors.New("no database to back up")
+	}
 	if d.backedUp != nil {
 		d.backedUp(instance)
 	}
 	return os.WriteFile(file, []byte(instance.Database()), 0o600)
 }
 
+func (d fakeDriver) Has(_ context.Context, _ core.ServiceInstance, instance core.Instance) (bool, error) {
+	return d.held[held(instance, instance.Database())], nil
+}
+
 func (fakeDriver) Idle(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
-func (fakeDriver) Empty(context.Context, core.ServiceInstance, core.Instance) error { return nil }
+func (d fakeDriver) Empty(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	delete(d.held, held(instance, instance.Database()))
+	return nil
+}
 
-func (d fakeDriver) Load(_ context.Context, _ core.ServiceInstance, _ core.Instance, file string) error {
+func (fakeDriver) Load(_ context.Context, _ core.ServiceInstance, _ core.Instance, file string) error {
 	_, err := os.Stat(file)
 	return err
 }
 
-func (fakeDriver) Snapshot(context.Context, core.ServiceInstance, core.Instance, string, bool) error {
+func (d fakeDriver) Snapshot(
+	_ context.Context, _ core.ServiceInstance, instance core.Instance, name string, _ bool,
+) error {
+	d.held[held(instance, "snapshot "+name)] = true
 	return nil
 }
 
-func (fakeDriver) HasSnapshot(context.Context, core.ServiceInstance, core.Instance, string) (bool, error) {
-	return false, nil
+func (d fakeDriver) HasSnapshot(
+	_ context.Context, _ core.ServiceInstance, instance core.Instance, name string,
+) (bool, error) {
+	return d.held[held(instance, "snapshot "+name)], nil
 }
 
-func (fakeDriver) Clone(context.Context, core.ServiceInstance, core.Instance, string) (bool, error) {
-	return false, nil
+func (d fakeDriver) Clone(
+	_ context.Context, _ core.ServiceInstance, instance core.Instance, name string,
+) (bool, error) {
+	database := held(instance, instance.Database())
+	if !d.held[held(instance, "snapshot "+name)] || d.held[database] {
+		return false, nil
+	}
+	d.held[database] = true
+	return true, nil
 }
 
 func (fakeDriver) Shell(core.ServiceInstance, core.Instance) ([]string, []string, error) {
@@ -150,6 +184,7 @@ func (fakeDriver) Shell(core.ServiceInstance, core.Instance) ([]string, []string
 }
 
 func (d fakeDriver) Drop(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	delete(d.held, held(instance, instance.Database()))
 	if d.dropped != nil {
 		*d.dropped = append(*d.dropped, instance.Database())
 	}
@@ -203,9 +238,11 @@ func newSession(t *testing.T) *session {
 			Provider:   fakeProvider{},
 			Frameworks: []core.Framework{framework.Laravel{}},
 			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
-			Services:   []core.ServiceDriver{fakeDriver{dropped: &s.dropped, backedUp: s.backedUp}},
-			Version:    cmd.Version,
-			StateDir:   filepath.Join(dir, "state"),
+			Services: []core.ServiceDriver{
+				fakeDriver{held: map[string]bool{}, dropped: &s.dropped, backedUp: s.backedUp},
+			},
+			Version:  cmd.Version,
+			StateDir: filepath.Join(dir, "state"),
 
 			CreateSQLite:  service.CreateSQLite,
 			BackupSQLite:  service.BackupSQLite,

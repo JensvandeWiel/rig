@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,29 +117,72 @@ func TestWorktreeWithOtherDatabaseSettings(t *testing.T) {
 	s := committed(t)
 	main := s.options.Dir
 	s.up(t)
+	s.expect(t, 0, "", "db", "snapshot")
 	s.expect(t, 0, "", "wt", "add", "one")
-	s.options.Dir = filepath.Join(filepath.Dir(main), "shop-one")
-	toml := filepath.Join(s.options.Dir, "rig.toml")
-	data, err := os.ReadFile(toml)
+	one := filepath.Join(filepath.Dir(main), "shop-one")
+	s.options.Dir = one
+	port := func() string {
+		s.expect(t, 0, "", "env")
+		_, rest, _ := strings.Cut(s.stdout.String(), "DB_PORT=")
+		line, _, _ := strings.Cut(rest, "\n")
+		return line
+	}
+	shared := port()
+
+	toml := filepath.Join(one, "rig.toml")
+	before, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.write(t, "rig.toml", string(data)+"\n[services.postgres.settings]\nmax_connections = 5\n")
-	s.expect(t, 0, "", "lock")
+	change := func(content string) {
+		s.write(t, "rig.toml", content)
+		s.expect(t, 0, "", "lock")
+		s.expect(t, 0, "y\n", "approve")
+	}
 	s.options.Interactive = func() bool { return true }
-	s.expect(t, 0, "y\n", "approve")
+	change(string(before) + "\n[services.postgres.settings]\nmax_connections = 5\n")
 
-	for _, args := range [][]string{{"up"}, {"db", "reset"}, {"db", "snapshot"}} {
-		s.daemon.stopped = nil
-		s.expect(t, 2, "", args...)
-		if !strings.Contains(s.stderr.String(), "other settings than in the main checkout") {
-			t.Errorf("%v said %q", args, &s.stderr)
+	s.dropped = nil
+	ran := s.up(t)
+	if !strings.Contains(s.stderr.String(), "settings differ from the main checkout's") {
+		t.Errorf("up said %q", &s.stderr)
+	}
+	// Its data moved along, off the shared server.
+	if !slices.Contains(s.dropped, "shop__one") || slices.Contains(ran, "php artisan migrate --seed") {
+		t.Errorf("dropped %v, ran %v", s.dropped, ran)
+	}
+	own := port()
+	if own == shared || own == "" {
+		t.Errorf("port %q, shared %q", own, shared)
+	}
+	// Once, and it stays there.
+	for _, content := range []string{"", string(before)} {
+		if content != "" {
+			change(content)
 		}
-		if len(s.daemon.stopped) != 0 {
-			t.Errorf("%v stopped %v", args, s.daemon.stopped)
+		s.up(t)
+		if strings.Contains(s.stderr.String(), "server of its own") || port() != own {
+			t.Errorf("up moved it again: %q on %s", &s.stderr, port())
 		}
 	}
-	// It can still be removed.
+
+	s.expect(t, 0, "", "db", "reset")
+	// The snapshot of the main checkout can still be loaded.
+	s.expect(t, 0, "", "db", "restore", "default")
+	s.expect(t, 2, "", "db", "restore", "nope")
+	s.expect(t, 0, "", "db", "snapshot", "mine")
+	if !strings.Contains(s.stderr.String(), "only it sees the snapshot") {
+		t.Errorf("snapshot said %q", &s.stderr)
+	}
+	for _, name := range s.processNames() {
+		if name == "postgres-18" {
+			t.Errorf("the shared server runs on: %v", s.processNames())
+		}
+	}
+	s.dropped = nil
 	s.options.Dir = main
 	s.expect(t, 0, "", "wt", "rm", "one", "--force")
+	if !slices.Contains(s.dropped, "shop__one") {
+		t.Errorf("dropped %v", s.dropped)
+	}
 }

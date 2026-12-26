@@ -159,6 +159,101 @@ func checkDatabase(t *testing.T, m *machine) {
 	users(_allUsers, "removing the copy")
 }
 
+// A worktree that configures its database otherwise gets a server of its own,
+// with its data.
+func checkOwnServer(t *testing.T, m *machine, state, cache string) {
+	t.Helper()
+	const (
+		addOwn = `\App\Models\User::factory()->create(["email" => "own@example.com"]);`
+		withIt = "kept@example.com,own@example.com,test@example.com"
+		limit  = "show max_connections"
+	)
+	// differ makes the worktree at root configure its database otherwise.
+	differ := func(other *machine) {
+		t.Helper()
+		file := filepath.Join(other.root, "rig.toml")
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(data, "\n[services.postgres.settings]\nmax_connections = 42\n"...)
+		if err = os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		other.run(t, "lock")
+		approve(t, other.root, state, cache)
+	}
+	users := func(on *machine, want, after string) {
+		t.Helper()
+		if got := on.tinker(t, _listUsers); got != want {
+			t.Errorf("after %s, users %q", after, got)
+		}
+	}
+	sql := func(on *machine, query string) string {
+		t.Helper()
+		return strings.TrimSpace(on.run(t, "db", "shell", "--", "-tAc", query))
+	}
+	worktree := func(name string) *machine {
+		other := *m
+		other.root = filepath.Join(filepath.Dir(m.root), "shop-"+name)
+		t.Cleanup(func() {
+			if _, err := os.Stat(other.root); err == nil {
+				other.run(t, "down")
+			}
+		})
+		return &other
+	}
+
+	// One that has data already.
+	m.run(t, "wt", "add", "moving")
+	moving := worktree("moving")
+	moving.tinker(t, addOwn)
+	differ(moving)
+	if output := moving.run(t, "up"); strings.Contains(output, "--seed") {
+		t.Errorf("seeded over moved data:\n%s", output)
+	}
+	users(moving, withIt, "moving to its own server")
+	if got := sql(moving, limit); got != "42" {
+		t.Errorf("max_connections of the worktree %s", got)
+	}
+	if got := sql(m, limit); got == "42" {
+		t.Error("the main checkout got the worktree's setting")
+	}
+	if got := sql(m, "select count(*) from pg_database where datname like 'shop__moving%'"); got != "0" {
+		t.Errorf("%s databases stayed on the shared server", got)
+	}
+	moving.run(t, "exec", "php", _artisanFile, "test")
+	moving.run(t, "db", "snapshot", "mine")
+	// The snapshot of the main checkout comes from the shared server.
+	moving.run(t, "db", "restore", "default")
+	users(moving, _allUsers, "restoring the snapshot of the main checkout")
+	moving.run(t, "db", "restore", "mine")
+	users(moving, withIt, "restoring its own snapshot")
+	moving.run(t, "down")
+	m.run(t, "wt", "rm", "moving", "--force")
+
+	// One that differs before it has any data starts from the default snapshot.
+	fresh := worktree("fresh")
+	if _, err := (execx.Runner{}).Output(
+		t.Context(),
+		m.root,
+		"git",
+		"worktree",
+		"add",
+		"-b",
+		"fresh",
+		fresh.root,
+	); err != nil {
+		t.Fatal(err)
+	}
+	differ(fresh)
+	fresh.run(t, "up")
+	users(fresh, _allUsers, "starting on its own server")
+	fresh.run(t, "down")
+	m.run(t, "wt", "rm", "fresh", "--force")
+	users(m, _allUsers, "removing the worktrees")
+}
+
 // A client that rig did not start keeps the database: what it writes would be in
 // no backup.
 func checkConnectedClient(t *testing.T, m *machine) {
@@ -477,6 +572,7 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 
 	checkWorktree(t, m, web)
 	checkDatabase(t, m)
+	checkOwnServer(t, m, filepath.Join(state, "rig"), filepath.Join(cache, "rig"))
 
 	// Again: nothing is seeded over what is there.
 	m.run(t, "up")
