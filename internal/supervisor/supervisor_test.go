@@ -442,6 +442,8 @@ func TestStartedProcessesCarryTheirToken(t *testing.T) {
 func TestAProcessMayBeAskedToQuit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	// Time enough to quit, also on a busy machine.
+	w.supervisor = w.stopping(t, time.Second)
 	spec := w.spec("db", `trap "" INT; trap "echo quitting; exit" QUIT; echo $$ > child; while :; do sleep 0.05; done`)
 	spec.StopSignal, spec.QuitSignal = syscall.SIGINT, syscall.SIGQUIT
 	if err := w.supervisor.Start(t.Context(), spec); err != nil {

@@ -4,11 +4,14 @@ package e2e_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +29,7 @@ import (
 
 const (
 	_upTimeout   = 15 * time.Minute
+	_crashDelay  = 20 * time.Second
 	_addUser     = `\App\Models\User::factory()->create(["email" => "kept@example.com"]);`
 	_listUsers   = `echo implode(",", \App\Models\User::orderBy("email")->pluck("email")->all());`
 	_askXdebug   = `echo extension_loaded("xdebug") ? "on" : "off";`
@@ -82,6 +86,34 @@ func (*machine) get(t *testing.T, port int) {
 	if response.StatusCode != http.StatusOK {
 		t.Errorf("the application answered %d:\n%.2000s", response.StatusCode, body)
 	}
+}
+
+// crashReports returns what macOS says about programs that crashed just now: a
+// PHP worker that does leaves no line in any log.
+func crashReports(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	// macOS writes them a while after the crash.
+	time.Sleep(_crashDelay)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err.Error()
+	}
+	paths, err := filepath.Glob(filepath.Join(home, "Library", "Logs", "DiagnosticReports", "*.ips"))
+	if err != nil {
+		return err.Error()
+	}
+	var out strings.Builder
+	for _, path := range paths {
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		out.WriteString(path + "\n" + fmt.Sprintf("%.12000s", data) + "\n")
+	}
+	return cmp.Or(out.String(), "no crash reports")
 }
 
 // binary is rig as a user has it: RIG_BIN, or built from this repository.
@@ -178,6 +210,7 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 		if t.Failed() {
 			t.Log(m.run(t, "status"))
 			t.Log(m.run(t, "logs", "-n", "200"))
+			t.Log(crashReports(t))
 		}
 	})
 
