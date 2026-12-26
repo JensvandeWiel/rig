@@ -237,13 +237,28 @@ func dotenv(dir string) (map[string]string, error) {
 	for scanner.Scan() {
 		key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
 		if ok && !strings.HasPrefix(key, "#") {
-			values[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `"'`)
+			key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
+			values[strings.Trim(key, `"'`)] = dotenvValue(strings.TrimSpace(value))
 		}
 	}
 	if err = scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read .env: %w", err)
 	}
 	return values, nil
+}
+
+// dotenvValue is a value as phpdotenv reads it: what is between quotes, or
+// without them what comes before a comment.
+func dotenvValue(value string) string {
+	if value != "" && (value[0] == '"' || value[0] == '\'') {
+		quoted, _, _ := strings.Cut(value[1:], value[:1])
+		return quoted
+	}
+	if strings.HasPrefix(value, "#") {
+		return ""
+	}
+	value, _, _ = strings.Cut(value, " #")
+	return strings.TrimSpace(value)
 }
 
 // testDatabase reads which database phpunit.xml gives the tests.

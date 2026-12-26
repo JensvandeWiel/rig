@@ -271,6 +271,10 @@ func checkRefusals(t *testing.T, toolchain core.Environment) {
 		"cache":   `<phpunit><php><server name="APP_CONFIG_CACHE" value="x"/></php></phpunit>`,
 		"mail":    `<phpunit><php><env name="MAIL_MAILER" value="smtp" force="true"/></php></phpunit>`,
 		"invalid": `<phpunit>`,
+		"doctype": `<!DOCTYPE phpunit [<!ATTLIST env force CDATA "true">]>` +
+			`<phpunit><php><env name="DB_DATABASE" value="shop"/></php></phpunit>`,
+		"scan":   `<phpunit><php><env name="PHP_INI_SCAN_DIR" value="/x"/></php></phpunit>`,
+		"marker": `<phpunit><php><server name="RIG_ROOT" value="/x"/></php></phpunit>`,
 	} {
 		a.write(t, name+".xml", content)
 		refused(t, a, name+".xml", "vendor/bin/phpunit", "--configuration="+name+".xml")

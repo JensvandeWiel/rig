@@ -256,6 +256,19 @@
         if ($xml === false) {
             $fail("cannot check $file: it is not valid XML");
         }
+        // A DTD can give an entry force="true" that is not written on it, and
+        // only the test runner would see it.
+        if (stripos((string) file_get_contents($file), '<!DOCTYPE') !== false || str_contains((string) file_get_contents($file), "\0")) {
+            $fail("cannot check $file: it has a DOCTYPE or is not plain text, remove the DOCTYPE");
+        }
+        foreach ($xml->php as $php) {
+            foreach ([...iterator_to_array($php->env, false), ...iterator_to_array($php->server, false)] as $entry) {
+                // It would start programs of the test run without the guard.
+                if (preg_match('/^(PHP_INI_SCAN_DIR|PHPRC|RIG_.*)$/i', (string) $entry['name']) === 1) {
+                    $fail("$file sets {$entry['name']}, which would switch rig's guard off; remove it");
+                }
+            }
+        }
         foreach ($xml->php as $php) {
             foreach ($php->env as $entry) {
                 $forced = !in_array(strtolower((string) $entry['force']), ['', 'false', '0'], true);

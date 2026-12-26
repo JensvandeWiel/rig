@@ -147,7 +147,10 @@ func TestJavaScriptDetection(t *testing.T) {
 
 func TestPHPDetection(t *testing.T) {
 	t.Parallel()
-	tests := map[string]string{"^8.2": "8.4", "^8.5": "8.5", ">=9": "9.0", "": "8.4"}
+	tests := map[string]string{
+		"^8.2": "8.4", "^8.5": "8.5", ">=9": "9.0", "": "8.4", "8.3.*": "8.3", "~8.2.0": "8.2", "~8.2": "8.4",
+		"8.3": "8.3", "^7.4 || ^8.0": "8.4", "^7.4": "7.4", ">=8.1 <8.4": "8.1", "8.*": "8.4", "~8.2.0|~8.3.0": "8.2",
+	}
 	for constraint, want := range tests {
 		dir := project(t, map[string]string{
 			"composer.json": `{"require":{"php":"` + constraint + `","ext-redis":"*","ext-json":"*"}}`,

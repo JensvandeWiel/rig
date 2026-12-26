@@ -218,13 +218,51 @@ func (PHP) validate(cfg core.Config) error {
 }
 
 // phpSeries picks the series for a Composer constraint such as "^8.2": the
-// default, unless the project asks for something newer.
+// default when one of its alternatives allows it, and else the lowest series
+// one of them starts at.
 func phpSeries(constraint string) string {
-	lowest := firstVersion(constraint, _seriesParts)
-	if lowest != "" && minorOf(lowest) > minorOf(_defaultPHP) {
-		return lowest
+	lowest := ""
+	for alternative := range strings.SplitSeq(constraint, "|") {
+		from := firstVersion(alternative, _seriesParts)
+		if from == "" {
+			continue
+		}
+		if allows(strings.TrimSpace(alternative), from, _defaultPHP) {
+			return _defaultPHP
+		}
+		if lowest == "" || minorOf(from) < minorOf(lowest) {
+			lowest = from
+		}
 	}
-	return _defaultPHP
+	if lowest == "" {
+		return _defaultPHP
+	}
+	return lowest
+}
+
+// allows reports whether an alternative that starts at from can be met by
+// series. It knows the ways a project pins PHP; anything else is a lower bound.
+func allows(alternative, from, series string) bool {
+	if minorOf(series) < minorOf(from) {
+		return false
+	}
+	major, _, _ := strings.Cut(from, ".")
+	sameMajor := strings.HasPrefix(series, major+".")
+	version := strings.TrimLeft(alternative, "^~=v ")
+	switch {
+	case strings.HasPrefix(alternative, ">"):
+		upper := strings.Index(alternative, "<")
+		return upper < 0 || minorOf(series) < minorOf(firstVersion(alternative[upper:], _seriesParts))
+	case strings.HasPrefix(alternative, "^"):
+		return sameMajor
+	// "~8.3" goes up to 9, "~8.3.0" stays in 8.3.
+	case strings.HasPrefix(alternative, "~"):
+		return sameMajor && (strings.Count(version, ".") < _seriesParts || series == from)
+	case strings.HasSuffix(version, ".*"):
+		return strings.HasPrefix(series+".", strings.TrimSuffix(version, "*"))
+	default:
+		return series == from
+	}
 }
 
 // minorOf turns "8.4" into a number that sorts like the version.
