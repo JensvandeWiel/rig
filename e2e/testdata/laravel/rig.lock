@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "minRigVersion": "0.1.0-dev",
+  "settingsHash": "0cd134287242d4b816472bc08effd5d8e188fbc3f26083de4536bfa3ab06b0fc",
+  "providers": {
+    "nix": {
+      "inputs": {
+        "nixpkgs": {
+          "type": "github",
+          "owner": "NixOS",
+          "repo": "nixpkgs",
+          "rev": "c6886d43ba48ee635b6fdd0959ce725b4d72efd2",
+          "narHash": "sha256-3JbMOm22c9+edqJPdHHyrNy2zn7h1H2W5NJuYBT8C/M=",
+          "lastModified": 1798117420
+        }
+      },
+      "tools": [
+        {
+          "name": "composer"
+        },
+        {
+          "name": "node",
+          "version": "24"
+        },
+        {
+          "name": "php",
+          "version": "8.4",
+          "extensions": [
+            "pdo_pgsql",
+            "pgsql"
+          ]
+        },
+        {
+          "name": "postgres",
+          "version": "18"
+        },
+        {
+          "name": "valkey",
+          "version": "9"
+        }
+      ],
+      "systems": {
+        "aarch64-darwin": {
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/hs7bdlh51djdr4adrzkcxnljjhxbmm5i-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/80nhzv3qfpx48wkpas489783ibqpnmc6-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/si02lm7b5xnqs538z1rna00vk795z90n-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/1a643kxb33r5a36b2s77aw9a5fz33gx6-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/zwcg11fzj2qb9jpchv5093cgzb9h2iw3-valkey-9.2.2"
+          }
+        },
+        "aarch64-linux": {
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/v0vl6qb5q2zwg4k70p489zdvsj44lsib-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/x6wq49p279jv616jm5fr2agzxpj05nw6-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/rx4zi76kdpg3fwf57fifdvv850djcds5-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/f4ab1nmpr2f3qi7z7724c7n9snv1dd80-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/g1y8c39ccmpwi69cq8g25jkv7cg0d525-valkey-9.2.2"
+          }
+        },
+        "x86_64-linux": {
+          "composer": {
+            "version": "2.11.4",
+            "storePath": "/nix/store/jm2ypwxzwpnrrgh8qwjjvljav3x44g55-composer-2.11.4"
+          },
+          "node": {
+            "version": "24.24.0",
+            "storePath": "/nix/store/r7mxyf6ff5gsnfsgqinmq0hm11kqx8xb-nodejs-24.24.0"
+          },
+          "php": {
+            "version": "8.4.29",
+            "storePath": "/nix/store/89k1j36mas1wckr8jhwl75a6p6g365ms-php-with-extensions-8.4.29"
+          },
+          "postgres": {
+            "version": "18.7",
+            "storePath": "/nix/store/31f27jixfxi2sgb5h5rca6y17s04v5mr-postgresql-18.7"
+          },
+          "valkey": {
+            "version": "9.2.2",
+            "storePath": "/nix/store/yxai12ig42j0x7id7ciadklky1qwga7n-valkey-9.2.2"
+          }
+        }
+      }
+    }
+  }
+}

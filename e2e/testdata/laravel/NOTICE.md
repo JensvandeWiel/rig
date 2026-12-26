@@ -5,4 +5,5 @@ The [Laravel React starter kit](https://github.com/laravel/react-starter-kit) at
 It is test data and no part of `rig`.
 
 Changes: `composer.lock` and `package-lock.json` were added, its dot directories
-removed, and `.gitignore` keeps `.env.example`.
+removed, and `.gitignore` keeps `.env.example`. `rig.toml` and `rig.lock` are those of
+`rig init`, with PostgreSQL and Valkey added.

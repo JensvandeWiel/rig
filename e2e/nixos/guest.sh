@@ -13,4 +13,4 @@ if touch /nix/store/rig-probe 2>/dev/null; then
 fi
 
 cd /tmp/shared
-RIG_REPO=/tmp/shared/repo ./platform.test -test.v
+RIG_REPO=/tmp/shared/repo RIG_BIN=/tmp/shared/rig ./platform.test -test.v

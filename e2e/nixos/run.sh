@@ -14,6 +14,8 @@ mkdir "$work/share"
 
 nix develop --command env CGO_ENABLED=0 go test -c -tags platform -o "$work/share/platform.test" ./e2e
 cp -r e2e/testdata e2e/nixos/guest.sh "$work/share/"
+# The test of a fresh clone runs rig itself, and the VM has no Go.
+nix develop --command env CGO_ENABLED=0 go build -o "$work/share/rig" ./cmd/rig
 # The test of lib.mkToolchain needs the repository itself.
 mkdir "$work/share/repo"
 git ls-files -z --cached --others --exclude-standard |

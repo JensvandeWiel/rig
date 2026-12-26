@@ -1,0 +1,204 @@
+//go:build platform
+
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JensvandeWiel/rig/internal/config"
+	"github.com/JensvandeWiel/rig/internal/core"
+	"github.com/JensvandeWiel/rig/internal/execx"
+	"github.com/JensvandeWiel/rig/internal/framework"
+	"github.com/JensvandeWiel/rig/internal/git"
+	"github.com/JensvandeWiel/rig/internal/lang"
+	"github.com/JensvandeWiel/rig/internal/provider/nix"
+	"github.com/JensvandeWiel/rig/internal/registry"
+)
+
+const (
+	_upTimeout   = 15 * time.Minute
+	_addUser     = `\App\Models\User::factory()->create(["email" => "kept@example.com"]);`
+	_listUsers   = `echo implode(",", \App\Models\User::orderBy("email")->pluck("email")->all());`
+	_askXdebug   = `echo extension_loaded("xdebug") ? "on" : "off";`
+	_allUsers    = "kept@example.com,test@example.com"
+	_artisanFile = "artisan"
+)
+
+// machine is a developer's machine with rig on it.
+type machine struct {
+	rig, root string
+	environ   []string
+}
+
+// run runs rig in the checkout and returns what it printed.
+func (m *machine) run(t *testing.T, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), _upTimeout)
+	defer cancel()
+	var stdout, output bytes.Buffer
+	err := (execx.Runner{}).Run(
+		ctx, m.root, append([]string{m.rig}, args...), m.environ,
+		io.MultiWriter(&stdout, &output), &output,
+	)
+	if err != nil {
+		t.Fatalf("rig %s: %v\n%s", strings.Join(args, " "), err, &output)
+	}
+	return stdout.String()
+}
+
+// tinker runs PHP inside the application.
+func (m *machine) tinker(t *testing.T, code string) string {
+	t.Helper()
+	return strings.TrimSpace(m.run(t, "exec", "php", _artisanFile, "tinker", "--execute="+code))
+}
+
+func (*machine) get(t *testing.T, port int) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Minute}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("the application answered %d:\n%.2000s", response.StatusCode, body)
+	}
+}
+
+// binary is rig as a user has it: RIG_BIN, or built from this repository.
+func binary(t *testing.T, dir string) string {
+	t.Helper()
+	if path := os.Getenv("RIG_BIN"); path != "" {
+		return path
+	}
+	path := filepath.Join(dir, "rig")
+	_, err := (execx.Runner{}).Output(t.Context(), "..", "go", "build", "-o", path, "./cmd/rig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// clone commits the fixture and returns a fresh clone of it.
+func clone(t *testing.T, dir string) string {
+	t.Helper()
+	origin, root := filepath.Join(dir, "origin"), filepath.Join(dir, "shop")
+	if err := os.CopyFS(origin, os.DirFS(filepath.Join("testdata", "laravel"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=rig", "-c", "user.email=rig@localhost", "commit", "-q", "-m", "fixture"},
+		{"clone", "-q", origin, root},
+	} {
+		if _, err := (execx.Runner{}).Output(t.Context(), origin, "git", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// approve does what `rig approve` does; that wants a terminal.
+func approve(t *testing.T, root, state, cache string) core.Instance {
+	t.Helper()
+	runner := execx.Runner{}
+	app := core.New(core.Deps{
+		Repository: git.New(runner),
+		Registry:   registry.New(filepath.Join(state, "registry.db")),
+		Codec:      config.Codec{},
+		Provider:   nix.New(nix.Options{Runner: runner, StateDir: state, CacheDir: cache}),
+		Frameworks: []core.Framework{framework.Laravel{}},
+		Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
+		Version:    "0.1.0-dev",
+	})
+	review, err := app.Review(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = app.Approve(t.Context(), review); err != nil {
+		t.Fatal(err)
+	}
+	// The ports, which `up` keeps.
+	instance, err := app.Provision(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return instance
+}
+
+// Milestone 2: a fresh clone runs with `rig up`, and tests leave the
+// development data intact.
+func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
+	// Not parallel: it needs the machine for minutes.
+	// A socket's path has to be short, which the usual temporary one is not on
+	// macOS.
+	dir, err := os.MkdirTemp("/tmp", "rig-fresh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			t.Log(removeErr)
+		}
+	})
+	state, cache := filepath.Join(dir, "state"), filepath.Join(dir, "cache")
+	root := clone(t, dir)
+	m := &machine{
+		rig:  binary(t, dir),
+		root: root,
+		// The daemon ends when its state directory is removed.
+		environ: append(os.Environ(), "XDG_STATE_HOME="+state, "XDG_CACHE_HOME="+cache),
+	}
+	instance := approve(t, root, filepath.Join(state, "rig"), filepath.Join(cache, "rig"))
+	// Registered after the removal, so that it runs before it.
+	t.Cleanup(func() { m.run(t, "down") })
+
+	m.run(t, "up")
+	web := instance.Ports["PORT_WEB"]
+	m.get(t, web)
+
+	m.tinker(t, _addUser)
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Fatalf("development users %q", got)
+	}
+	// The tests of the application empty the database they run in.
+	m.run(t, "exec", "php", _artisanFile, "test")
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after the tests, development users %q", got)
+	}
+
+	if got := m.tinker(t, _askXdebug); got != "off" {
+		t.Errorf("Xdebug is %s from the start", got)
+	}
+	m.run(t, "php", "xdebug", "on")
+	if got := m.tinker(t, _askXdebug); got != "on" {
+		t.Errorf("Xdebug is %s after turning it on", got)
+	}
+	m.get(t, web)
+
+	// Again: nothing is seeded over what is there.
+	m.run(t, "up")
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after another up, development users %q", got)
+	}
+}

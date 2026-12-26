@@ -46,3 +46,4 @@ yarn-error.log
 
 # A test fixture: the example file is committed.
 !.env.example
+rig.local.toml

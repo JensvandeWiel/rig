@@ -1,0 +1,42 @@
+schema = 1
+name = "shop"
+framework = "laravel"
+
+[toolchain]
+node = "24"
+php = "8.4"
+
+[services.postgres]
+version = "18"
+
+[services.valkey]
+version = "9"
+
+[js]
+package_manager = "npm"
+runtime = "node"
+
+[php]
+server = "artisan"
+
+[env]
+mode = "process"
+
+[test]
+database = "service"
+
+[worktree]
+dir = "../{project}-{slug}"
+copy = [".env"]
+
+[processes]
+queue = "php artisan queue:listen"
+vite = "npm run dev -- --host 127.0.0.1 --port ${PORT_VITE} --strictPort"
+web = "php artisan serve --no-reload --host=127.0.0.1 --port=${PORT_WEB}"
+
+[commands]
+fresh = "php artisan migrate:fresh --seed"
+test = "php artisan test"
+
+[mcp]
+allow_exec = false
