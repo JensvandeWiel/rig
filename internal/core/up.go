@@ -76,6 +76,8 @@ type Supervision interface {
 	Follow(ctx context.Context, instance string, source LogSource) error
 	// Stop stops everything of an instance.
 	Stop(ctx context.Context, instance string) error
+	// StopProcess stops one process.
+	StopProcess(ctx context.Context, key ProcessKey) error
 }
 
 // Host runs the commands of `up` in front of the user.
@@ -175,8 +177,9 @@ func (u *up) run(ctx context.Context, dir string) error {
 	return u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
 }
 
-// restart starts what runs for the checkout around dir again, without setting
-// anything up. It reports false when nothing ran.
+// restart starts the application's processes of the checkout around dir again,
+// without setting anything up. The servers keep running: others may be using
+// them. It reports false when no process ran.
 func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, error) {
 	project, err := a.Load(ctx, dir)
 	if err != nil {
@@ -195,14 +198,22 @@ func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("list the processes: %w", err)
 	}
-	if len(running) == 0 {
+	stopped := false
+	for _, process := range running {
+		if _, ours := project.Config.Processes[process.Key.Name]; !ours {
+			continue
+		}
+		if err = opts.Supervision.StopProcess(ctx, process.Key); err != nil {
+			return false, fmt.Errorf("stop %s: %w", process.Key.Name, err)
+		}
+		stopped = true
+	}
+	if !stopped {
 		return false, nil
 	}
 	u := &up{app: a, opts: opts, project: project, instance: instance, env: env}
-	for _, step := range []func(context.Context) error{u.stop, u.startServices, u.startProcesses} {
-		if err = step(ctx); err != nil {
-			return false, err
-		}
+	if err = u.startProcesses(ctx); err != nil {
+		return false, err
 	}
 	return true, u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
 }

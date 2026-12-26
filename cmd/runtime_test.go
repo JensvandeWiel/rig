@@ -23,6 +23,9 @@ func TestPHPXdebug(t *testing.T) {
 	s.expect(t, 2, "", "php", "xdebug", "on")
 	s.expect(t, 0, "", "init")
 	s.expect(t, 3, "", "php", "xdebug", "on")
+	if _, err := os.Stat(filepath.Join(s.options.Dir, "rig.local.toml")); err == nil {
+		t.Error("written before approval")
+	}
 	s.expect(t, 0, "y\n", "approve")
 	s.expect(t, 2, "", "php", "xdebug", "maybe")
 	s.expect(t, 2, "", "php", "xdebug")
@@ -49,6 +52,10 @@ func TestPHPXdebug(t *testing.T) {
 	}
 	if got := s.local(t); got != "[php]\nxdebug = false\n" {
 		t.Errorf("rig.local.toml %q", got)
+	}
+	// The server keeps running: others may be using it.
+	if slices.Sort(s.daemon.stopped); !slices.Equal(s.daemon.stopped, []string{"queue", "web"}) {
+		t.Errorf("stopped %q", s.daemon.stopped)
 	}
 	// A restart sets nothing up again.
 	if got := s.processNames(); !slices.Equal(got, before) || len(s.runner.ran) != 0 {

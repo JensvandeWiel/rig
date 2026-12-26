@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -143,16 +146,62 @@ func (Codec) DecodeLocal(data []byte) (map[string]core.Section, error) {
 	return local, nil
 }
 
-// EncodeLocal writes rig.local.toml.
-func (Codec) EncodeLocal(local map[string]core.Section) ([]byte, error) {
-	w := &writer{}
-	for _, name := range slices.Sorted(maps.Keys(local)) {
-		writeSection(w, name, local[name])
+// SetLocal changes single lines of rig.local.toml, which the user writes by
+// hand. A file written in a way it cannot change like that is refused.
+func (c Codec) SetLocal(data []byte, section string, values core.Section) ([]byte, error) {
+	want, err := c.DecodeLocal(data)
+	if err != nil {
+		return nil, err
 	}
-	if w.err != nil {
-		return nil, w.err
+	if want[section] == nil {
+		want[section] = core.Section{}
 	}
-	return bytes.TrimLeft(w.buf.Bytes(), "\n"), nil
+	text := string(data)
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		want[section][key] = values[key]
+		w := &writer{}
+		w.pair(key, values[key])
+		if w.err != nil {
+			return nil, w.err
+		}
+		text = setLine(text, section, key, strings.TrimSuffix(w.buf.String(), "\n"))
+	}
+	got, err := c.DecodeLocal([]byte(text))
+	if err != nil || !reflect.DeepEqual(got, want) {
+		return nil, core.ConfigErrorf("cannot change [%s] as it is written, edit it by hand", section)
+	}
+	return []byte(text), nil
+}
+
+// setLine puts pair, "key = value", in a table: over the line that sets the
+// key, keeping its comment, or else right under the table's header.
+func setLine(text, section, key, pair string) string {
+	header := regexp.MustCompile(`^\s*\[\s*` + regexp.QuoteMeta(section) + `\s*\]\s*(#.*)?$`)
+	assignment := regexp.MustCompile(`^(\s*)` + regexp.QuoteMeta(key) + `\s*=[^#]*?(\s*#.*)?$`)
+	lines := strings.Split(text, "\n")
+	at := -1
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case header.MatchString(line):
+			at = i
+		case at < 0:
+		case strings.HasPrefix(strings.TrimSpace(line), "["):
+			return strings.Join(slices.Insert(lines, at+1, pair), "\n")
+		default:
+			if found := assignment.FindStringSubmatch(line); found != nil {
+				lines[i] = found[1] + pair + found[2]
+				return strings.Join(lines, "\n")
+			}
+		}
+	}
+	if at >= 0 {
+		return strings.Join(slices.Insert(lines, at+1, pair), "\n")
+	}
+	if text != "" {
+		text = strings.TrimRight(text, "\n") + "\n\n"
+	}
+	return text + "[" + section + "]\n" + pair + "\n"
 }
 
 // decodeStrict decodes the fixed part of rig.toml, over its defaults.

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -121,18 +120,17 @@ func (a *App) RunCommand(
 	if j < 0 {
 		return Changed{}, &Error{Code: CodeUsage, Message: "not a " + strings.ToUpper(runtime) + " project"}
 	}
-	local, err := a.local(project)
+	// Nothing is written for a configuration nobody approved.
+	if _, err = a.Environment(ctx, dir); err != nil {
+		return Changed{}, err
+	}
+	data, err := readProject(project.Checkout.Root, LocalFile)
 	if err != nil {
 		return Changed{}, err
 	}
-	section := project.Runtimes[j].Schema().Section
-	if local[section] == nil {
-		local[section] = Section{}
-	}
-	maps.Copy(local[section], command.Local(choice))
-	data, err := a.deps.Codec.EncodeLocal(local)
+	data, err = a.deps.Codec.SetLocal(data, project.Runtimes[j].Schema().Section, command.Local(choice))
 	if err != nil {
-		return Changed{}, fmt.Errorf("encode %s: %w", LocalFile, err)
+		return Changed{}, fmt.Errorf("%s: %w", LocalFile, err)
 	}
 	if err = writeFile(project.Checkout.Root, LocalFile, data); err != nil {
 		return Changed{}, err

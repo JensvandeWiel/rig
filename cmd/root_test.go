@@ -55,10 +55,12 @@ type fakeDaemon struct {
 	env       []string
 	processes []core.ProcessStatus
 	lines     []core.LogEntry
+	// stopped are the processes that were stopped one by one.
+	stopped []string
 }
 
 func (d *fakeDaemon) Processes(context.Context, string) ([]core.ProcessStatus, error) {
-	return d.processes, nil
+	return slices.Clone(d.processes), nil
 }
 
 func (d *fakeDaemon) Start(_ context.Context, spec core.ProcessSpec) error {
@@ -73,6 +75,12 @@ func (d *fakeDaemon) Follow(context.Context, string, core.LogSource) error { ret
 
 func (d *fakeDaemon) Stop(_ context.Context, instance string) error {
 	d.processes = slices.DeleteFunc(d.processes, func(p core.ProcessStatus) bool { return p.Key.Instance == instance })
+	return nil
+}
+
+func (d *fakeDaemon) StopProcess(_ context.Context, key core.ProcessKey) error {
+	d.stopped = append(d.stopped, key.Name)
+	d.processes = slices.DeleteFunc(d.processes, func(p core.ProcessStatus) bool { return p.Key == key })
 	return nil
 }
 

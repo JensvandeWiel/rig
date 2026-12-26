@@ -108,6 +108,11 @@ func (c *Client) Stop(ctx context.Context, instance string) error {
 	return c.post(ctx, _pathStop, instanceOnly{Instance: instance})
 }
 
+// StopProcess stops one process.
+func (c *Client) StopProcess(ctx context.Context, key core.ProcessKey) error {
+	return c.post(ctx, _pathStopOne, key)
+}
+
 // Logs returns the lines of an instance after a sequence number, with a limit
 // only the newest ones. It does not start a daemon.
 func (c *Client) Logs(

@@ -10,7 +10,7 @@ import (
 
 // Protocol is the version of the API. It changes when a client and a daemon of
 // different versions could no longer understand each other.
-const Protocol = 2
+const Protocol = 3
 
 // The files of the daemon in the state directory. The socket's name is short,
 // because its whole path may not be long.
@@ -32,6 +32,7 @@ const (
 	_pathStart     = "/v1/start"
 	_pathFollow    = "/v1/follow"
 	_pathStop      = "/v1/stop"
+	_pathStopOne   = "/v1/stop-process"
 )
 
 // ErrRunning means that another daemon serves this state directory.

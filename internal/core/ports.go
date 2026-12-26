@@ -175,8 +175,10 @@ type Codec interface {
 	EncodeConfig(cfg Config) ([]byte, error)
 	DecodeLock(data []byte) (Lock, error)
 	EncodeLock(lock Lock) ([]byte, error)
-	// DecodeLocal and EncodeLocal are for rig.local.toml, which has only the
+	// DecodeLocal and SetLocal are for rig.local.toml, which has only the
 	// sections of runtimes.
 	DecodeLocal(data []byte) (map[string]Section, error)
-	EncodeLocal(local map[string]Section) ([]byte, error)
+	// SetLocal returns data with values set in a section, and everything else
+	// as the user wrote it.
+	SetLocal(data []byte, section string, values Section) ([]byte, error)
 }

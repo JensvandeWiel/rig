@@ -47,6 +47,7 @@ type Supervisor interface {
 	Start(ctx context.Context, spec core.ProcessSpec) error
 	Follow(ctx context.Context, instance string, source core.LogSource)
 	StopInstance(instance string)
+	Stop(key core.ProcessKey)
 }
 
 // ServerOptions configures [Serve].
@@ -198,6 +199,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST "+_pathStart, s.handle(s.start))
 	mux.HandleFunc("POST "+_pathFollow, s.handle(s.follow))
 	mux.HandleFunc("POST "+_pathStop, s.handle(s.stopInstance))
+	mux.HandleFunc("POST "+_pathStopOne, s.handle(s.stopProcess))
 	mux.HandleFunc("GET "+_pathProcesses, s.handle(s.processes))
 	mux.HandleFunc("GET "+_pathLogs, s.handle(s.logs))
 	return mux
@@ -302,6 +304,15 @@ func (s *server) stopInstance(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s.opts.Supervisor.StopInstance(in.Instance)
+	return struct{}{}, nil
+}
+
+func (s *server) stopProcess(r *http.Request) (any, error) {
+	key, err := body[core.ProcessKey](r)
+	if err != nil {
+		return nil, err
+	}
+	s.opts.Supervisor.Stop(key)
 	return struct{}{}, nil
 }
 

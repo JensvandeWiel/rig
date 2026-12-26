@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,6 +60,26 @@ func (m *machine) run(t *testing.T, args ...string) string {
 		t.Fatalf("rig %s: %v\n%s", strings.Join(args, " "), err, &output)
 	}
 	return stdout.String()
+}
+
+// servers returns the process IDs of the database and Valkey.
+func (m *machine) servers(t *testing.T) map[string]int {
+	t.Helper()
+	var instances []struct {
+		Processes []core.ProcessStatus `json:"processes"`
+	}
+	if err := json.Unmarshal([]byte(m.run(t, "status", "--json")), &instances); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, instance := range instances {
+		for _, process := range instance.Processes {
+			if name := process.Key.Name; name == "valkey" || strings.HasPrefix(name, "postgres") {
+				out[name] = process.PID
+			}
+		}
+	}
+	return out
 }
 
 // tinker runs PHP inside the application.
@@ -270,7 +291,12 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	if got := m.tinker(t, _askXdebug); got != "off" {
 		t.Errorf("Xdebug is %s from the start", got)
 	}
+	before := m.servers(t)
 	m.run(t, "php", "xdebug", "on")
+	// Others may be using them.
+	if after := m.servers(t); !maps.Equal(before, after) || len(before) != 2 {
+		t.Errorf("turning Xdebug on took the servers from %v to %v", before, after)
+	}
 	if got := m.tinker(t, _askXdebug); got != "on" {
 		t.Errorf("Xdebug is %s after turning it on", got)
 	}
