@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,19 +103,56 @@ func crashReports(t *testing.T) string {
 	if err != nil {
 		return err.Error()
 	}
-	paths, err := filepath.Glob(filepath.Join(home, "Library", "Logs", "DiagnosticReports", "*.ips"))
+	paths, err := filepath.Glob(filepath.Join(home, "Library", "Logs", "DiagnosticReports", "php*.ips"))
 	if err != nil {
 		return err.Error()
 	}
 	var out strings.Builder
 	for _, path := range paths {
-		data, readErr := os.ReadFile(path)
+		stack, readErr := crashStack(path)
 		if readErr != nil {
-			continue
+			stack = readErr.Error()
 		}
-		out.WriteString(path + "\n" + fmt.Sprintf("%.12000s", data) + "\n")
+		out.WriteString(path + "\n" + stack)
 	}
 	return cmp.Or(out.String(), "no crash reports")
+}
+
+// crashStack returns the frames of the thread that crashed. A report is a line
+// of JSON about it, followed by the report as JSON.
+func crashStack(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	_, body, _ := bytes.Cut(data, []byte("\n"))
+	var report struct {
+		FaultingThread int `json:"faultingThread"`
+		Threads        []struct {
+			Frames []struct {
+				Symbol     string `json:"symbol"`
+				ImageIndex int    `json:"imageIndex"`
+			} `json:"frames"`
+		} `json:"threads"`
+		UsedImages []struct {
+			Name string `json:"name"`
+		} `json:"usedImages"`
+	}
+	if err = json.Unmarshal(body, &report); err != nil {
+		return "", err
+	}
+	if report.FaultingThread >= len(report.Threads) {
+		return "", errors.New("the report has no crashed thread")
+	}
+	var out strings.Builder
+	for _, frame := range report.Threads[report.FaultingThread].Frames {
+		image := "?"
+		if frame.ImageIndex < len(report.UsedImages) {
+			image = report.UsedImages[frame.ImageIndex].Name
+		}
+		fmt.Fprintf(&out, "  %s  %s\n", image, frame.Symbol)
+	}
+	return out.String(), nil
 }
 
 // binary is rig as a user has it: RIG_BIN, or built from this repository.
