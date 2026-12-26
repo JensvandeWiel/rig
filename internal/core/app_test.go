@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JensvandeWiel/rig/internal/config"
 	"github.com/JensvandeWiel/rig/internal/core"
 )
 
@@ -317,5 +318,35 @@ func link(t *testing.T, target, path string) {
 	}
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// otherRuntime has a command, and no project here uses it.
+type otherRuntime struct{ fakeRuntime }
+
+func (otherRuntime) Name() string { return "ml" }
+
+func (otherRuntime) Commands() []core.Command {
+	return []core.Command{{Name: "toggle", Choices: []string{"on"}}}
+}
+
+func TestACommandNeedsItsRuntime(t *testing.T) {
+	t.Parallel()
+	w := initialised(t)
+	app := core.New(core.Deps{
+		Repository: w.repository,
+		Registry:   w.registry,
+		Codec:      config.Codec{},
+		Provider:   w.provider,
+		Frameworks: []core.Framework{fakeFramework{}},
+		Runtimes:   []core.Runtime{fakeRuntime{}, otherRuntime{}},
+		Version:    "0.2.0",
+	})
+	if app.Uses(t.Context(), w.root, "ml") || !app.Uses(t.Context(), w.root, "lisp") {
+		t.Error("the project uses lisp and not ml")
+	}
+	_, err := app.RunCommand(t.Context(), w.root, "ml", "toggle", "on", core.UpOptions{})
+	if err == nil || core.CodeOf(err) != core.CodeUsage || !strings.Contains(err.Error(), "not a ML project") {
+		t.Errorf("got %v", err)
 	}
 }

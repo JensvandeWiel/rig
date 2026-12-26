@@ -44,13 +44,7 @@ func (c *cli) upCommand() *cobra.Command {
 		Short: "Set this checkout up and start its services and processes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			running, err := c.opts.App.Up(cmd.Context(), c.opts.Dir, core.UpOptions{
-				Supervision: c.opts.Daemon,
-				// Standard output is for the result.
-				Host:    host{runner: c.opts.Runner, environ: c.opts.Environ, output: c.opts.Stderr},
-				Notify:  func(message string) { fmt.Fprintln(c.opts.Stderr, message) },
-				Confirm: c.confirm,
-			})
+			running, err := c.opts.App.Up(cmd.Context(), c.opts.Dir, c.upOptions())
 			if err != nil {
 				return err
 			}
@@ -79,6 +73,17 @@ func (c *cli) downCommand() *cobra.Command {
 			}
 			return c.print(map[string]bool{"stopped": stopped}, text)
 		},
+	}
+}
+
+// upOptions is what starting and restarting works with.
+func (c *cli) upOptions() core.UpOptions {
+	return core.UpOptions{
+		Supervision: c.opts.Daemon,
+		// Standard output is for the result.
+		Host:    host{runner: c.opts.Runner, environ: c.opts.Environ, output: c.opts.Stderr},
+		Notify:  func(message string) { fmt.Fprintln(c.opts.Stderr, message) },
+		Confirm: c.confirm,
 	}
 }
 

@@ -23,6 +23,7 @@ rig exec -- php -v  # or: rig shell
 rig direnv          # load the toolchain when you enter the folder
 rig status          # this checkout's ports and processes; --all for every one
 rig logs -f         # follow the logs of its processes
+rig php xdebug on   # or off, for this checkout only
 ```
 
 `rig up` also installs dependencies from the lock files, creates `.env` and
@@ -32,6 +33,12 @@ package manager and `artisan` get a clean environment from it, with only
 configuration files, or install with `rig exec`. It can be
 run again at any time: it restarts everything with the current configuration and
 repeats only the steps whose input changed.
+
+Xdebug is in every toolchain and off. `rig php xdebug on` writes it to
+`rig.local.toml`, which git ignores, and restarts the processes of the checkout.
+It then connects on port 9003 for every request and command, also in shells that
+were open already; let your IDE listen there. So far `[php] xdebug` is the only
+setting `rig.local.toml` takes.
 
 `rig approve`, `rig direnv` and `rig up` start a background daemon when none
 runs. It runs the processes and is the only one that writes `rig`'s registry. Its own messages are in

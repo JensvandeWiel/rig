@@ -60,7 +60,7 @@
           },
           "php": {
             "version": "8.4.29",
-            "storePath": "/nix/store/scgqjz4hc5sqfyv63aiw9176dy2mfi99-php-with-extensions-8.4.29"
+            "storePath": "/nix/store/1cnr3dr4a0p8q7j132nb4rqianxn0x54-php-with-extensions-8.4.29"
           },
           "postgres": {
             "version": "18.7",
@@ -86,7 +86,7 @@
           },
           "php": {
             "version": "8.4.29",
-            "storePath": "/nix/store/3fvq131xnns7n2knc9q8gycy6pbf0q9a-php-with-extensions-8.4.29"
+            "storePath": "/nix/store/384bm2hralj36hkijyw1cpl0w5bdbar9-php-with-extensions-8.4.29"
           },
           "postgres": {
             "version": "18.7",
@@ -112,7 +112,7 @@
           },
           "php": {
             "version": "8.4.29",
-            "storePath": "/nix/store/ys712sa8cw4h62i99m5ipk8mbzbyhhmg-php-with-extensions-8.4.29"
+            "storePath": "/nix/store/qdvwpfw7f0dyrvr0f08kqr8v00dm2zii-php-with-extensions-8.4.29"
           },
           "postgres": {
             "version": "18.7",

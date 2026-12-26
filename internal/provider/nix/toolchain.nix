@@ -31,12 +31,18 @@ let
 
   # phpdbg runs no auto_prepend_file, so rig's guard could not keep a test run
   # in it away from development data. It is left out, without compiling PHP.
-  withoutDebugger = package: {
+  #
+  # Xdebug comes along but is not loaded: `rig php xdebug on` loads it from
+  # here for one checkout, without another lock.
+  adjusted = package: {
     inherit (package) version;
     package = pkgs.symlinkJoin {
       inherit (package) name;
       paths = [ package ];
-      postBuild = "rm $out/bin/phpdbg";
+      postBuild = ''
+        rm $out/bin/phpdbg
+        ln -s ${package.extensions.xdebug}/lib/php/extensions/xdebug.so $out/lib/rig-xdebug.so
+      '';
     };
   };
 
@@ -79,7 +85,7 @@ let
     };
 
   build = {
-    php = _: withoutDebugger php;
+    php = _: adjusted php;
     composer = _: plain php.packages.composer;
     node = tool: plain (attr pkgs "nodejs_${series 1 tool.version}" "Node ${tool.version}");
     bun = _: plain pkgs.bun;

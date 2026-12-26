@@ -54,7 +54,7 @@ type cli struct {
 func Run(ctx context.Context, opts Options, args []string) int {
 	c := &cli{opts: opts}
 	ran := false
-	root := c.root(&ran)
+	root := c.root(ctx, &ran)
 	root.SetArgs(args)
 	err := root.ExecuteContext(ctx)
 	if err == nil {
@@ -111,7 +111,7 @@ func (c *cli) report(err error) {
 	}
 }
 
-func (c *cli) root(ran *bool) *cobra.Command {
+func (c *cli) root(ctx context.Context, ran *bool) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "rig",
 		Short:         "Reproducible local environments for Laravel projects",
@@ -131,6 +131,7 @@ func (c *cli) root(ran *bool) *cobra.Command {
 		c.envCommand(), c.shellCommand(), c.execCommand(), c.direnvCommand(),
 		c.upCommand(), c.downCommand(), c.statusCommand(), c.logsCommand(), c.daemonCommand(),
 	)
+	root.AddCommand(c.runtimeCommands(ctx)...)
 	return root
 }
 

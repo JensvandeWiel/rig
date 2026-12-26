@@ -11,11 +11,15 @@ import (
 	"github.com/JensvandeWiel/rig/internal/core"
 )
 
-var _ core.Runtime = PHP{}
+var (
+	_ core.Runtime   = PHP{}
+	_ core.Commander = PHP{}
+)
 
 const (
 	_php        = "php"
 	_defaultPHP = "8.4"
+	_xdebug     = "xdebug"
 	// _seriesParts is how many parts name a PHP series.
 	_seriesParts = 2
 )
@@ -34,11 +38,35 @@ func (PHP) Name() string { return _php }
 // Schema implements [core.Runtime].
 func (p PHP) Schema() core.ConfigSchema {
 	return core.ConfigSchema{
-		Section:      _php,
-		Tools:        []string{_php},
-		ProtectedEnv: []string{"PHP_INI_SCAN_DIR", "PHPRC"},
-		Validate:     p.validate,
+		Section:       _php,
+		Tools:         []string{_php},
+		ProtectedEnv:  []string{"PHP_INI_SCAN_DIR", "PHPRC"},
+		Validate:      p.validate,
+		ValidateLocal: validateLocalPHP,
 	}
+}
+
+// Commands implements [core.Commander].
+func (PHP) Commands() []core.Command {
+	return []core.Command{{
+		Name:    _xdebug,
+		Short:   "Turn Xdebug on or off for this checkout",
+		Choices: []string{"on", "off"},
+		Local:   func(choice string) core.Section { return core.Section{_xdebug: choice == "on"} },
+	}}
+}
+
+// validateLocalPHP allows what is personal and harmless in rig.local.toml.
+func validateLocalPHP(section core.Section) error {
+	if err := checkKeys(_php, section, _xdebug); err != nil {
+		return err
+	}
+	if value, ok := section[_xdebug]; ok {
+		if _, isBool := value.(bool); !isBool {
+			return core.ConfigErrorf("php.xdebug must be true or false")
+		}
+	}
+	return nil
 }
 
 // ManagedEnv implements [core.Runtime].
@@ -170,6 +198,9 @@ func (PHP) validate(cfg core.Config) error {
 	for _, name := range extensions {
 		if !core.ValidExtension(name) {
 			return core.ConfigErrorf("php.extensions: %q is not an extension name", name)
+		}
+		if name == _xdebug {
+			return core.ConfigErrorf("php.extensions: turn Xdebug on with `rig php xdebug on` instead")
 		}
 	}
 	if cfg.Toolchain[_php] == "" {

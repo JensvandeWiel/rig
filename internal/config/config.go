@@ -125,6 +125,36 @@ func (Codec) DecodeConfig(data []byte) (core.Config, error) {
 	return cfg, nil
 }
 
+// DecodeLocal parses rig.local.toml. Whether a section is allowed is for the
+// caller to check.
+func (Codec) DecodeLocal(data []byte) (map[string]core.Section, error) {
+	var raw map[string]any
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return nil, core.ConfigErrorf("%v", err)
+	}
+	local := map[string]core.Section{}
+	for name, value := range raw {
+		table, ok := value.(map[string]any)
+		if !ok {
+			return nil, core.ConfigErrorf("unknown key %q", name)
+		}
+		local[name] = table
+	}
+	return local, nil
+}
+
+// EncodeLocal writes rig.local.toml.
+func (Codec) EncodeLocal(local map[string]core.Section) ([]byte, error) {
+	w := &writer{}
+	for _, name := range slices.Sorted(maps.Keys(local)) {
+		writeSection(w, name, local[name])
+	}
+	if w.err != nil {
+		return nil, w.err
+	}
+	return bytes.TrimLeft(w.buf.Bytes(), "\n"), nil
+}
+
 // decodeStrict decodes the fixed part of rig.toml, over its defaults.
 func decodeStrict(raw map[string]any) (file, error) {
 	again, err := toml.Marshal(raw)

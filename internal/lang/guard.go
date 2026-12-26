@@ -25,6 +25,9 @@ const (
 
 	_scanDir     = "PHP_INI_SCAN_DIR"
 	_markerBytes = 16
+
+	// _xdebugSO is where the toolchain has Xdebug, beside its php.ini.
+	_xdebugSO = "rig-xdebug.so"
 )
 
 //go:embed guard.php
@@ -76,11 +79,17 @@ func (p PHP) Guard(_ context.Context, request core.GuardRequest) (map[string]str
 	if err = p.writeGuard(request); err != nil {
 		return nil, err
 	}
+	local, err := p.localINI(request, filepath.Join(scan, _xdebugSO))
+	if err != nil {
+		return nil, err
+	}
 	// The wrapper only sets its directory when none is set, so it is listed
 	// here, or every extension would be lost.
 	if request.Mode != core.EnvOff {
 		scan += ":" + filepath.Join(p.GuardDir, "ini")
 	}
+	// Always listed, so that a shell that is open already sees a later change.
+	scan += ":" + local
 	return map[string]string{
 		_scanDir:      scan,
 		"RIG_ROOT":    realPath(request.Root),
@@ -88,10 +97,33 @@ func (p PHP) Guard(_ context.Context, request core.GuardRequest) (map[string]str
 	}, nil
 }
 
+// localINI writes or removes what rig.local.toml asks of this checkout's PHP,
+// and returns the directory it is in.
+func (p PHP) localINI(request core.GuardRequest, xdebug string) (string, error) {
+	dir := filepath.Join(p.GuardDir, "local", checkoutName(realPath(request.Root)))
+	ini := filepath.Join(dir, "xdebug.ini")
+	if on, ok := request.Local[_php][_xdebug].(bool); !ok || !on {
+		if err := os.Remove(ini); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("turn Xdebug off: %w", err)
+		}
+		return dir, nil
+	}
+	if _, err := os.Stat(xdebug); err != nil {
+		return "", fmt.Errorf("the toolchain has no Xdebug: %w", err)
+	}
+	return dir, writeGuardFile(ini, []byte("zend_extension=\""+xdebug+"\"\n"+
+		"xdebug.mode=debug,develop\nxdebug.start_with_request=yes\n"))
+}
+
+// checkoutName names the files of one checkout.
+func checkoutName(root string) string {
+	sum := sha256.Sum256([]byte(root))
+	return hex.EncodeToString(sum[:])
+}
+
 func (p PHP) writeGuard(request core.GuardRequest) error {
 	root := realPath(request.Root)
-	sum := sha256.Sum256([]byte(root))
-	name := hex.EncodeToString(sum[:])
+	name := checkoutName(root)
 	tests := request.Tests
 	rules := guardRules{
 		Scripts:     tests.Scripts,

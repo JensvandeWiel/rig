@@ -22,6 +22,9 @@ type ConfigSchema struct {
 	ProtectedEnv []string
 	// Validate checks the runtime's section and tools.
 	Validate func(Config) error
+	// ValidateLocal checks the runtime's section of rig.local.toml. Without it
+	// the file may not have one.
+	ValidateLocal func(Section) error
 }
 
 // Runtime is a language toolchain.
@@ -172,4 +175,8 @@ type Codec interface {
 	EncodeConfig(cfg Config) ([]byte, error)
 	DecodeLock(data []byte) (Lock, error)
 	EncodeLock(lock Lock) ([]byte, error)
+	// DecodeLocal and EncodeLocal are for rig.local.toml, which has only the
+	// sections of runtimes.
+	DecodeLocal(data []byte) (map[string]Section, error)
+	EncodeLocal(local map[string]Section) ([]byte, error)
 }

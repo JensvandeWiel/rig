@@ -175,6 +175,38 @@ func (u *up) run(ctx context.Context, dir string) error {
 	return u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
 }
 
+// restart starts what runs for the checkout around dir again, without setting
+// anything up. It reports false when nothing ran.
+func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, error) {
+	project, err := a.Load(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	// This writes the guard anew, also when nothing runs.
+	env, err := a.Environment(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	instance, ok, err := a.instance(ctx, project)
+	if err != nil || !ok {
+		return false, err
+	}
+	running, err := opts.Supervision.Processes(ctx, instance.ID)
+	if err != nil {
+		return false, fmt.Errorf("list the processes: %w", err)
+	}
+	if len(running) == 0 {
+		return false, nil
+	}
+	u := &up{app: a, opts: opts, project: project, instance: instance, env: env}
+	for _, step := range []func(context.Context) error{u.stop, u.startServices, u.startProcesses} {
+		if err = step(ctx); err != nil {
+			return false, err
+		}
+	}
+	return true, u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
+}
+
 // check refuses what `up` cannot do yet, before it changes anything.
 func (u *up) check() error {
 	if _, ok := u.project.Config.Services[ServiceMySQL]; ok {

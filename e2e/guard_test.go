@@ -302,6 +302,11 @@ func TestGuard(t *testing.T) {
 		"DB_URL": "", "REDIS_DB": "2", "MAIL_MAILER": "array", "RIG_TESTING": "1",
 	}
 
+	t.Run("xdebug", func(t *testing.T) {
+		t.Parallel()
+		checkXdebug(t, toolchain)
+	})
+
 	t.Run("stale variables are overwritten", func(t *testing.T) {
 		t.Parallel()
 		a := newApp(t, toolchain, core.EnvProcess, true)
@@ -366,4 +371,30 @@ func TestGuard(t *testing.T) {
 		t.Parallel()
 		checkRefusals(t, toolchain)
 	})
+}
+
+// The toolchain has Xdebug, and loads it only where rig.local.toml asks, also
+// in a shell that was open before that.
+func checkXdebug(t *testing.T, toolchain core.Environment) {
+	t.Helper()
+	a := newApp(t, toolchain, core.EnvProcess, true)
+	const code = `echo json_encode(["xdebug" => extension_loaded("xdebug") ? ini_get("xdebug.mode") : "off"]);`
+	ask := func(local map[string]core.Section) {
+		t.Helper()
+		_, err := lang.PHP{GuardDir: a.guard}.Guard(t.Context(), core.GuardRequest{
+			Root: a.root, GitDir: filepath.Join(a.root, ".git"), Mode: core.EnvProcess, Toolchain: toolchain,
+			Local: local,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen, err := a.php(t, a.root, nil, "-r", code)
+	expect(t, seen, err, map[string]string{"xdebug": "off"})
+	ask(map[string]core.Section{"php": {"xdebug": true}})
+	seen, err = a.php(t, a.root, nil, "-r", code)
+	expect(t, seen, err, map[string]string{"xdebug": "debug,develop"})
+	ask(nil)
+	seen, err = a.php(t, a.root, nil, "-r", code)
+	expect(t, seen, err, map[string]string{"xdebug": "off"})
 }

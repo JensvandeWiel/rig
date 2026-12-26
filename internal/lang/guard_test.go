@@ -39,8 +39,11 @@ func TestGuardListsTheWrappersDirectoryAndItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := lib + ":" + filepath.Join(runtime.GuardDir, "ini"); vars["PHP_INI_SCAN_DIR"] != want {
-		t.Errorf("scan directories %q, want %q", vars["PHP_INI_SCAN_DIR"], want)
+	want := lib + ":" + filepath.Join(runtime.GuardDir, "ini") + ":"
+	// The last is the checkout's own, for what rig.local.toml asks.
+	local, ok := strings.CutPrefix(vars["PHP_INI_SCAN_DIR"], want)
+	if !ok || !strings.HasPrefix(local, filepath.Join(runtime.GuardDir, "local")+"/") {
+		t.Errorf("scan directories %q, want %q and a local one", vars["PHP_INI_SCAN_DIR"], want)
 	}
 	records, err := filepath.Glob(filepath.Join(runtime.GuardDir, "checkouts", "*.json"))
 	if err != nil || len(records) != 1 {
@@ -56,8 +59,41 @@ func TestGuardListsTheWrappersDirectoryAndItsOwn(t *testing.T) {
 
 	// Off: PHP keeps its extensions and loads no guard.
 	request.Mode = core.EnvOff
-	if vars, err = runtime.Guard(t.Context(), request); err != nil || vars["PHP_INI_SCAN_DIR"] != lib {
+	if vars, err = runtime.Guard(t.Context(), request); err != nil || vars["PHP_INI_SCAN_DIR"] != lib+":"+local {
 		t.Errorf("off mode scans %q, %v", vars["PHP_INI_SCAN_DIR"], err)
+	}
+}
+
+func TestXdebugIsLoadedWhenAsked(t *testing.T) {
+	t.Parallel()
+	toolchain := fakePHP(t)
+	lib := filepath.Join(filepath.Dir(toolchain.Path[1]), "lib")
+	runtime := lang.PHP{GuardDir: t.TempDir()}
+	request := core.GuardRequest{
+		Root: t.TempDir(), GitDir: t.TempDir(), Mode: core.EnvOff, Toolchain: toolchain,
+		Local: map[string]core.Section{"php": {"xdebug": true}},
+	}
+	loaded := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(runtime.GuardDir, "local", "*", "xdebug.ini"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+
+	if _, err := runtime.Guard(t.Context(), request); err == nil {
+		t.Error("no error for a toolchain without Xdebug")
+	}
+	if err := os.WriteFile(filepath.Join(lib, "rig-xdebug.so"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Guard(t.Context(), request); err != nil || len(loaded()) != 1 {
+		t.Fatalf("on: %v, %v", loaded(), err)
+	}
+	request.Local = nil
+	if _, err := runtime.Guard(t.Context(), request); err != nil || len(loaded()) != 0 {
+		t.Errorf("off: %v, %v", loaded(), err)
 	}
 }
 

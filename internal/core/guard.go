@@ -44,6 +44,8 @@ type GuardRequest struct {
 	// Variables are what rig manages for the instance.
 	Variables []EnvVar
 	Tests     TestPlan
+	// Local is what rig.local.toml says, by section.
+	Local map[string]Section
 }
 
 // Guarder is a runtime that makes its programs use the data of the checkout
@@ -61,7 +63,12 @@ func (a *App) guard(ctx context.Context, p *Project, resolved *Resolved) error {
 	if err != nil {
 		return err
 	}
+	local, err := a.local(p)
+	if err != nil {
+		return err
+	}
 	request := GuardRequest{
+		Local:       local,
 		Root:        p.Checkout.Root,
 		GitDir:      p.Checkout.GitDir,
 		Mode:        resolved.Mode,
