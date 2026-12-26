@@ -172,6 +172,14 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	instance := approve(t, root, filepath.Join(state, "rig"), filepath.Join(cache, "rig"))
 	// Registered after the removal, so that it runs before it.
 	t.Cleanup(func() { m.run(t, "down") })
+	// What the processes said is what explains a failure, on a machine nobody
+	// can log in to.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(m.run(t, "status"))
+			t.Log(m.run(t, "logs", "-n", "200"))
+		}
+	})
 
 	m.run(t, "up")
 	web := instance.Ports["PORT_WEB"]
