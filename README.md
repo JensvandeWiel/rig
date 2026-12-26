@@ -57,7 +57,8 @@ worktree are kept in `backups/` in the state directory of `rig`
 `rig db snapshot [name]` keeps a copy of the development database, named
 `default` without a name; `--force` replaces one. A new worktree starts from
 `default` when there is one, and is not seeded then. `reset` and `restore` back
-the database up first, and `restore <name>` also finds the backups of a removed
+the database up first and refuse while another program is connected to it;
+`restore <name>` also finds the backups of a removed
 worktree by its name. These stop the application's processes while they work.
 
 Xdebug is in every toolchain and off. `rig php xdebug on` writes it to

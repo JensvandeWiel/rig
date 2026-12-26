@@ -64,6 +64,24 @@ func TestDatabaseCommands(t *testing.T) {
 		t.Errorf("%d backups, %v", len(entries), err)
 	}
 
+	// Without a migration a reset would only empty the database.
+	toml := filepath.Join(s.options.Dir, "rig.toml")
+	data, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write(t, "rig.toml", strings.Replace(string(data), `mode = "process"`, `mode = "off"`, 1))
+	s.expect(t, 0, "", "lock")
+	s.options.Interactive = func() bool { return true }
+	s.expect(t, 0, "y\n", "approve")
+	s.expect(t, 2, "", "db", "reset")
+	if !strings.Contains(s.stderr.String(), "env.mode off") {
+		t.Errorf("said %q", &s.stderr)
+	}
+	s.write(t, "rig.toml", string(data))
+	s.expect(t, 0, "", "lock")
+	s.expect(t, 0, "y\n", "approve")
+
 	// A removed worktree's backup loads by its slug.
 	s.expect(t, 0, "", "wt", "add", "one")
 	s.expect(t, 0, "", "wt", "rm", "one")

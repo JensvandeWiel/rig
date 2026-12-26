@@ -31,6 +31,9 @@ type DataKeeper interface {
 	Backup(ctx context.Context, server ServiceInstance, instance Instance, file string) error
 	// Drop deletes all of the instance's data, test data included.
 	Drop(ctx context.Context, server ServiceInstance, instance Instance) error
+	// Idle fails while a client that rig did not start uses the development
+	// data.
+	Idle(ctx context.Context, server ServiceInstance, instance Instance) error
 	// Empty deletes the development data only. Provision makes it anew.
 	Empty(ctx context.Context, server ServiceInstance, instance Instance) error
 	// Load puts a backup into the development data, which Provision just made.

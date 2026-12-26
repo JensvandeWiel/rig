@@ -46,6 +46,16 @@ type machine struct {
 	environ   []string
 }
 
+// try runs rig and returns everything it printed, and whether it failed.
+func (m *machine) try(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), _upTimeout)
+	defer cancel()
+	var output bytes.Buffer
+	err := (execx.Runner{}).Run(ctx, m.root, append([]string{m.rig}, args...), m.environ, &output, &output)
+	return output.String(), err
+}
+
 // run runs rig in the checkout and returns what it printed.
 func (m *machine) run(t *testing.T, args ...string) string {
 	t.Helper()
@@ -125,6 +135,14 @@ func checkDatabase(t *testing.T, m *machine) {
 		t.Errorf("shell %q", got)
 	}
 
+	// Only rig can open or drop a snapshot.
+	got = m.run(t, "db", "shell", "--", "-tAc",
+		"select pg_get_userbyid(datdba) from pg_database where datname = 'shop.default'")
+	if strings.TrimSpace(got) != "rig_admin" {
+		t.Errorf("the snapshot is of %q", got)
+	}
+	checkConnectedClient(t, m)
+
 	m.run(t, "wt", "add", "copy")
 	copied := *m
 	copied.root = filepath.Join(filepath.Dir(m.root), "shop-copy")
@@ -139,6 +157,31 @@ func checkDatabase(t *testing.T, m *machine) {
 	copied.run(t, "down")
 	m.run(t, "wt", "rm", "copy")
 	users(_allUsers, "removing the copy")
+}
+
+// A client that rig did not start keeps the database: what it writes would be in
+// no backup.
+func checkConnectedClient(t *testing.T, m *machine) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.try(t, "db", "shell", "--", "-c", "select pg_sleep(20)")
+	}()
+	defer func() { <-done }()
+	const sleeping = "select count(*) from pg_stat_activity where query = 'select pg_sleep(20)'"
+	for range 100 {
+		if strings.TrimSpace(m.run(t, "db", "shell", "--", "-tAc", sleeping)) == "1" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if output, err := m.try(t, "db", "reset"); err == nil || !strings.Contains(output, "is connected to shop") {
+		t.Errorf("reset with a client: %v\n%s", err, output)
+	}
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after the refused reset, users %q", got)
+	}
 }
 
 // Removing a worktree takes its databases, after a backup, and nothing else.

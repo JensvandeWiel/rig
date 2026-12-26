@@ -124,6 +124,8 @@ func (d fakeDriver) Backup(_ context.Context, _ core.ServiceInstance, instance c
 	return os.WriteFile(file, []byte(instance.Database()), 0o600)
 }
 
+func (fakeDriver) Idle(context.Context, core.ServiceInstance, core.Instance) error { return nil }
+
 func (fakeDriver) Empty(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
 func (d fakeDriver) Load(_ context.Context, _ core.ServiceInstance, _ core.Instance, file string) error {

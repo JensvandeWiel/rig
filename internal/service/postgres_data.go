@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -103,6 +104,9 @@ func (Postgres) Drop(ctx context.Context, _ core.ServiceInstance, instance core.
 	})
 }
 
+// _leaving is how long a session may take to end.
+const _leaving = 5 * time.Second
+
 // _nameLimit is the longest name PostgreSQL takes.
 const _nameLimit = 63
 
@@ -137,28 +141,62 @@ func databaseExists(ctx context.Context, c *pgx.Conn, name string) (bool, error)
 
 // copyDatabase makes target from source, file by file, which keeps both fast
 // and, on macOS, without using disk until they differ.
-func copyDatabase(ctx context.Context, c *pgx.Conn, source, target string) error {
+func copyDatabase(ctx context.Context, c *pgx.Conn, source, target, owner string) error {
 	if runtime.GOOS == "darwin" {
 		// Servers older than 18 do not know it, and copy all the same.
 		_, _ = c.Exec(ctx, "SET file_copy_method = clone")
 	}
 	err := exec(ctx, c, "CREATE DATABASE "+identifier(target)+" TEMPLATE "+identifier(source)+
-		" STRATEGY file_copy OWNER "+identifier(core.RoleDev))
+		" STRATEGY file_copy OWNER "+identifier(owner))
 	if failure, ok := errors.AsType[*pgconn.PgError](err); ok && failure.Code == _objectInUse {
-		return &core.Error{
-			Code:    core.CodeUsage,
-			Message: "another program is connected to " + source + ": " + failure.Detail,
-			Next:    "close it, such as a database client or tinker, and try again",
-		}
+		return inUse(source, failure.Detail)
 	}
 	return err
 }
 
-// Empty implements [core.DataKeeper].
+// Idle implements [core.DataKeeper]. The sessions of the processes rig just
+// stopped need a moment to end.
+func (Postgres) Idle(ctx context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	return admin(ctx, instance, func(c *pgx.Conn) error {
+		var clients string
+		waiting, cancel := context.WithTimeout(ctx, _leaving)
+		defer cancel()
+		err := until(waiting, "the database", func(context.Context) error {
+			// Not with the context that ends the wait: it would close c.
+			err := c.QueryRow(ctx, "SELECT coalesce(string_agg(DISTINCT "+
+				"coalesce(nullif(application_name, ''), 'a client') || ' (pid ' || pid || ')', ', '), '') "+
+				"FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'",
+				instance.Database()).Scan(&clients)
+			if err == nil && clients != "" {
+				err = errors.New(clients)
+			}
+			return err
+		})
+		if err != nil && clients != "" {
+			return inUse(instance.Database(), clients)
+		}
+		return err
+	})
+}
+
+// Empty implements [core.DataKeeper]. Not by force: a client that came since
+// Idle keeps the database.
 func (Postgres) Empty(ctx context.Context, _ core.ServiceInstance, instance core.Instance) error {
 	return admin(ctx, instance, func(c *pgx.Conn) error {
-		return exec(ctx, c, "DROP DATABASE IF EXISTS "+identifier(instance.Database())+" WITH (FORCE)")
+		err := exec(ctx, c, "DROP DATABASE IF EXISTS "+identifier(instance.Database()))
+		if failure, ok := errors.AsType[*pgconn.PgError](err); ok && failure.Code == _objectInUse {
+			return inUse(instance.Database(), failure.Detail)
+		}
+		return err
 	})
+}
+
+func inUse(database, detail string) error {
+	return &core.Error{
+		Code:    core.CodeUsage,
+		Message: "another program is connected to " + database + ": " + detail,
+		Next:    "close it, such as a database client or tinker, and try again",
+	}
 }
 
 // HasSnapshot implements [core.DataKeeper].
@@ -186,7 +224,8 @@ func (Postgres) Snapshot(
 			return err
 		}
 		// Made beside the old one, which stays when this fails.
-		if err := copyDatabase(ctx, c, instance.Database(), partial); err != nil {
+		// Owned by rig: the application's role could otherwise open or drop it.
+		if err := copyDatabase(ctx, c, instance.Database(), partial, _admin); err != nil {
 			return err
 		}
 		statements := []string{
@@ -226,7 +265,7 @@ func (Postgres) Clone(
 		if has, failed = databaseExists(ctx, c, instance.Database()); failed != nil || has {
 			return failed
 		}
-		if failed = copyDatabase(ctx, c, source, instance.Database()); failed != nil {
+		if failed = copyDatabase(ctx, c, source, instance.Database(), core.RoleDev); failed != nil {
 			return failed
 		}
 		made = true

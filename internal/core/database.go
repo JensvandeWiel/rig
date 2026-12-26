@@ -152,6 +152,14 @@ func (a *App) Reset(ctx context.Context, dir string, opts UpOptions) (Replaced, 
 	if err != nil {
 		return Replaced{}, err
 	}
+	// Without a migration the database would only be emptied.
+	if d.data.u.env.Mode == EnvOff {
+		return Replaced{}, &Error{
+			Code:    CodeConfig,
+			Message: "with env.mode off rig cannot migrate, so a reset would leave an empty database",
+			Next:    "set env.mode to process or file",
+		}
+	}
 	var out Replaced
 	err = a.whileStopped(ctx, d, func() error {
 		var changeErr error
@@ -161,7 +169,7 @@ func (a *App) Reset(ctx context.Context, dir string, opts UpOptions) (Replaced, 
 		}
 		u := d.data.u
 		setup := u.project.Framework.Setup(u.project.Config)
-		if len(setup.Migrate) == 0 || u.env.Mode == EnvOff {
+		if len(setup.Migrate) == 0 {
 			return nil
 		}
 		if changeErr = u.readSteps(); changeErr != nil {
@@ -251,6 +259,12 @@ func (a *App) source(ctx context.Context, d *database, name string) (string, err
 func (a *App) replace(ctx context.Context, d *database, from string) (string, error) {
 	u := d.data.u
 	options := RemoveOptions{Supervision: u.opts.Supervision, Notify: u.opts.Notify}
+	// What such a client writes from now on would be in no backup.
+	if d.server != nil {
+		if err := d.keeper.Idle(ctx, d.server.instance, u.instance); err != nil {
+			return "", err
+		}
+	}
 	backup, err := d.data.save(ctx, options)
 	if err != nil {
 		return "", fmt.Errorf("back up first: %w", err)
@@ -341,16 +355,40 @@ func (a *App) saveSQLite(root, file string) error {
 	if err := os.MkdirAll(filepath.Dir(file), _stateDirPerm); err != nil {
 		return fmt.Errorf("make the snapshot folder: %w", err)
 	}
-	for _, suffix := range []string{"", "-wal", "-journal"} {
-		if err := os.Remove(file + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove the old snapshot: %w", err)
-		}
+	// Written beside the old one, which stays when this fails.
+	partial := file + ".new"
+	suffixes := []string{"", "-wal", "-journal"}
+	// What an interrupted run left.
+	if err := removeFiles(partial, suffixes); err != nil {
+		return err
 	}
-	made, err := a.deps.BackupSQLite(root, file)
+	made, err := a.deps.BackupSQLite(root, partial)
 	if err == nil && !made {
 		err = &Error{Code: CodeUsage, Message: "the database is empty", Next: _runUp}
 	}
-	return err
+	if err != nil {
+		return errors.Join(err, removeFiles(partial, suffixes))
+	}
+	if err = removeFiles(file, suffixes[1:]); err != nil {
+		return err
+	}
+	// The database itself last.
+	for _, suffix := range slices.Backward(suffixes) {
+		err = os.Rename(partial+suffix, file+suffix)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("keep the snapshot: %w", err)
+		}
+	}
+	return nil
+}
+
+func removeFiles(file string, suffixes []string) error {
+	for _, suffix := range suffixes {
+		if err := os.Remove(file + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", file+suffix, err)
+		}
+	}
+	return nil
 }
 
 // cloneData starts a new worktree's database from the default snapshot, which
