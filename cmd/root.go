@@ -127,9 +127,21 @@ func (c *cli) root(ctx context.Context, ran *bool) *cobra.Command {
 	root.SetErr(c.opts.Stderr)
 	root.PersistentFlags().BoolVar(&c.json, "json", false, "print JSON")
 	root.AddCommand(
-		c.initCommand(), c.lockCommand(), c.updateCommand(), c.approveCommand(),
-		c.envCommand(), c.shellCommand(), c.execCommand(), c.direnvCommand(),
-		c.upCommand(), c.downCommand(), c.statusCommand(), c.logsCommand(), c.daemonCommand(),
+		c.initCommand(),
+		c.lockCommand(),
+		c.updateCommand(),
+		c.approveCommand(),
+		c.envCommand(),
+		c.shellCommand(),
+		c.execCommand(),
+		c.direnvCommand(),
+		c.upCommand(),
+		c.downCommand(),
+		c.worktreeCommand(),
+		c.hookCommand(),
+		c.statusCommand(),
+		c.logsCommand(),
+		c.daemonCommand(),
 	)
 	root.AddCommand(c.runtimeCommands(ctx)...)
 	return root

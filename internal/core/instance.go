@@ -46,7 +46,9 @@ type Record struct {
 	// Name of a project, unique on this machine.
 	Name string
 	// Root of an instance's checkout.
-	Root    string
+	Root string
+	// Slug names a worktree within its project; empty for the main checkout.
+	Slug    string
 	Ports   map[string]int
 	Secrets map[string]string
 }
@@ -126,6 +128,7 @@ func instanceOf(cfg Config, project, instance Record) Instance {
 		ProjectID: project.ID,
 		Name:      project.Name,
 		Root:      instance.Root,
+		Slug:      instance.Slug,
 		Ports:     map[string]int{},
 		Secrets:   map[string]string{},
 	}
@@ -150,13 +153,6 @@ func (a *App) Provision(ctx context.Context, dir string) (Instance, error) {
 	}
 	if err = a.requireApproval(ctx, project); err != nil {
 		return Instance{}, err
-	}
-	if project.Checkout.Linked() {
-		return Instance{}, &Error{
-			Code:    CodeUsage,
-			Message: "git worktrees are not supported yet",
-			Next:    "use the main checkout",
-		}
 	}
 	if err = a.separateCopy(ctx, project); err != nil {
 		return Instance{}, err
@@ -224,6 +220,15 @@ func (a *App) records(ctx context.Context, p *Project, projectID, instanceID str
 			return out, err
 		}
 		project.Name = name
+	}
+
+	// Fixed from here on, whatever branch the worktree has later.
+	if p.Checkout.Linked() && instance.Slug == "" {
+		slug, err := a.slugFor(ctx, p, projectID)
+		if err != nil {
+			return out, err
+		}
+		instance.Slug = slug
 	}
 
 	cfg := p.Config
@@ -344,7 +349,8 @@ func (a *App) Instances(ctx context.Context) ([]Instance, error) {
 			return nil, fmt.Errorf("read the registry: %w", readErr)
 		}
 		out = append(out, Instance{
-			ID: record.ID, ProjectID: record.Project, Name: project.Name, Root: record.Root, Ports: record.Ports,
+			ID: record.ID, ProjectID: record.Project, Name: project.Name, Root: record.Root, Slug: record.Slug,
+			Ports: record.Ports,
 		})
 	}
 	return out, nil

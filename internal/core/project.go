@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ func (a *App) Load(ctx context.Context, dir string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the checkout: %w", err)
 	}
-	data, err := readProject(checkout.Root, ConfigFile)
+	data, err := readCommitted(checkout.Root, ConfigFile)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func (a *App) Load(ctx context.Context, dir string) (*Project, error) {
 	if err = a.resolve(project); err != nil {
 		return nil, err
 	}
-	project.lockData, err = readProject(checkout.Root, LockFile)
+	project.lockData, err = readCommitted(checkout.Root, LockFile)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +174,14 @@ func readProject(root, name string) ([]byte, error) {
 		return nil, err
 	}
 	return ReadProjectFile(path)
+}
+
+// readCommitted reads a file that git checks out, with the line endings it was
+// written with: with core.autocrlf a new checkout has others, which is no
+// change to approve again. What is hashed is what is used.
+func readCommitted(root, name string) ([]byte, error) {
+	data, err := readProject(root, name)
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), err
 }
 
 // writeFile replaces a project file in one step, so that an interrupted command

@@ -45,6 +45,7 @@ type fakeRepository struct {
 	id       string
 	instance string
 	linked   bool
+	branch   string
 	// copied marks a checkout as a copy that still has the original's IDs.
 	copied bool
 	// copies counts the separations, so that new IDs differ.
@@ -83,6 +84,16 @@ func (r *fakeRepository) InstanceID(context.Context, core.Checkout) (string, err
 func (r *fakeRepository) EnsureInstanceID(context.Context, core.Checkout) (string, error) {
 	r.instance = "instance" + strings.Repeat("-copy", r.copies)
 	return r.instance, nil
+}
+
+func (r *fakeRepository) Branch(context.Context, core.Checkout) (string, error) { return r.branch, nil }
+
+func (r *fakeRepository) Trees(context.Context, core.Checkout) ([]core.Tree, error) {
+	return []core.Tree{{Root: r.root, Branch: "main"}}, nil
+}
+
+func (r *fakeRepository) AddTree(_ context.Context, _ core.Checkout, path, _ string) error {
+	return os.MkdirAll(path, 0o700)
 }
 
 type fakeRegistry struct {

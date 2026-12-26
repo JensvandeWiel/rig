@@ -24,6 +24,9 @@ rig direnv          # load the toolchain when you enter the folder
 rig status          # this checkout's ports and processes; --all for every one
 rig logs -f         # follow the logs of its processes
 rig php xdebug on   # or off, for this checkout only
+rig wt add feature/billing   # a worktree with its own database, set up
+rig wt ls           # the worktrees and their ports
+rig wt cd billing   # needs: eval "$(rig hook zsh)"
 ```
 
 `rig up` also installs dependencies from the lock files, creates `.env` and
@@ -33,6 +36,10 @@ package manager and `artisan` get a clean environment from it, with only
 configuration files, or install with `rig exec`. It can be
 run again at any time: it restarts everything with the current configuration and
 repeats only the steps whose input changed.
+
+`rig wt add` puts the worktree next to the main checkout, with the files of
+`worktree.copy` from there. It has its own databases, Valkey and ports, and runs
+beside the others. Removing one with its data (`wt rm`) is not built yet.
 
 Xdebug is in every toolchain and off. `rig php xdebug on` writes it to
 `rig.local.toml`, which git ignores, and restarts the processes of the checkout.

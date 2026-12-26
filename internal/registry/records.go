@@ -14,8 +14,8 @@ func (r *Registry) Record(ctx context.Context, id string) (core.Record, bool, er
 	record := core.Record{ID: id, Ports: map[string]int{}, Secrets: map[string]string{}}
 	var found bool
 	err := r.read(ctx, func(db *sql.DB) error {
-		err := db.QueryRowContext(ctx, "SELECT project, name, root FROM records WHERE id = ?", id).
-			Scan(&record.Project, &record.Name, &record.Root)
+		err := db.QueryRowContext(ctx, "SELECT project, name, root, slug FROM records WHERE id = ?", id).
+			Scan(&record.Project, &record.Name, &record.Root, &record.Slug)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -50,10 +50,10 @@ func (r *Registry) Instances(ctx context.Context) ([]core.Record, error) {
 	err := r.read(ctx, func(db *sql.DB) error {
 		return each(ctx, db, func(rows *sql.Rows) error {
 			var record core.Record
-			scanErr := rows.Scan(&record.ID, &record.Project, &record.Root)
+			scanErr := rows.Scan(&record.ID, &record.Project, &record.Root, &record.Slug)
 			out = append(out, record)
 			return scanErr
-		}, "SELECT id, project, root FROM records WHERE project <> '' ORDER BY root")
+		}, "SELECT id, project, root, slug FROM records WHERE project <> '' ORDER BY root")
 	})
 	if err != nil {
 		return nil, err
@@ -117,9 +117,9 @@ func (r *Registry) Save(ctx context.Context, records ...core.Record) error {
 
 func save(ctx context.Context, tx *sql.Tx, record core.Record) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO records (id, project, name, root) VALUES (?, ?, ?, ?)
+		`INSERT INTO records (id, project, name, root, slug) VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET root = excluded.root`,
-		record.ID, record.Project, record.Name, record.Root)
+		record.ID, record.Project, record.Name, record.Root, record.Slug)
 	if err != nil {
 		return err
 	}

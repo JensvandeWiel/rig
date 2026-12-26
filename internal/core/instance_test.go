@@ -61,13 +61,22 @@ func TestProvisioningIsStable(t *testing.T) {
 	}
 }
 
-func TestAWorktreeIsNotProvisioned(t *testing.T) {
+func TestAWorktreeHasItsOwnNames(t *testing.T) {
 	t.Parallel()
 	w := initialised(t)
 	w.approve(t)
-	w.repository.linked = true
-	if _, err := w.app.Provision(t.Context(), w.root); core.CodeOf(err) != core.CodeUsage {
-		t.Errorf("got %v", err)
+	w.repository.linked, w.repository.branch = true, "feature/Billing"
+	instance, err := w.app.Provision(t.Context(), w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instance.Slug != "billing" || instance.TestDatabase() != "my_shop__billing__test" {
+		t.Errorf("slug %q, test database %q", instance.Slug, instance.TestDatabase())
+	}
+	// The slug stays when the worktree changes branch.
+	w.repository.branch = "other"
+	if again, provisionErr := w.app.Provision(t.Context(), w.root); provisionErr != nil || again.Slug != "billing" {
+		t.Errorf("slug %q, %v", again.Slug, provisionErr)
 	}
 }
 

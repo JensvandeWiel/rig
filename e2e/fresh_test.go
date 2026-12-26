@@ -62,6 +62,37 @@ func (m *machine) run(t *testing.T, args ...string) string {
 	return stdout.String()
 }
 
+// A worktree runs beside the main checkout, with data of its own.
+func checkWorktree(t *testing.T, m *machine, mainWeb int) {
+	t.Helper()
+	m.run(t, "wt", "add", "feature/billing")
+	other := &machine{rig: m.rig, root: filepath.Join(filepath.Dir(m.root), "shop-billing"), environ: m.environ}
+	t.Cleanup(func() { other.run(t, "down") })
+	var trees []core.Listed
+	if err := json.Unmarshal([]byte(m.run(t, "wt", "ls", "--json")), &trees); err != nil {
+		t.Fatal(err)
+	}
+	if len(trees) != 2 || trees[1].Slug != "billing" || trees[1].WebPort == mainWeb {
+		t.Fatalf("worktrees %+v", trees)
+	}
+	m.get(t, trees[1].WebPort)
+	m.get(t, mainWeb)
+	// Seeded, and without what was added to the main checkout's database.
+	if got := other.tinker(t, _listUsers); got != "test@example.com" {
+		t.Errorf("users of the worktree %q", got)
+	}
+	other.run(t, "exec", "php", _artisanFile, "test")
+	other.run(t, "exec", "php", _artisanFile, "migrate:fresh")
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after the worktree emptied its database, main has %q", got)
+	}
+	// The server they share keeps running for the main checkout.
+	other.run(t, "down")
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after `down` in the worktree, main has %q", got)
+	}
+}
+
 // servers returns the process IDs of the database and Valkey.
 func (m *machine) servers(t *testing.T) map[string]int {
 	t.Helper()
@@ -312,6 +343,8 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	if strings.Contains(exports, "export PATH=") {
 		t.Error("--no-toolchain exports a PATH")
 	}
+
+	checkWorktree(t, m, web)
 
 	// Again: nothing is seeded over what is there.
 	m.run(t, "up")

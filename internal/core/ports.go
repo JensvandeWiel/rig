@@ -137,6 +137,13 @@ type Repository interface {
 	// SeparateCopy removes the IDs from a checkout that was copied, with them,
 	// from one that still exists. It reports whether it did.
 	SeparateCopy(ctx context.Context, checkout Checkout) (bool, error)
+	// Branch returns the branch of the checkout, or "" for a detached HEAD.
+	Branch(ctx context.Context, checkout Checkout) (string, error)
+	// Trees lists the working trees of the repository, the main one first.
+	Trees(ctx context.Context, checkout Checkout) ([]Tree, error)
+	// AddTree makes a working tree at path for branch, which is made from HEAD
+	// when neither this repository nor a remote has it.
+	AddTree(ctx context.Context, checkout Checkout, path, branch string) error
 }
 
 // Approval is configuration a human accepted.
