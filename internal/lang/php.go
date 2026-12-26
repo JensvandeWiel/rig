@@ -20,6 +20,7 @@ const (
 	_php        = "php"
 	_defaultPHP = "8.4"
 	_xdebug     = "xdebug"
+	_gssMode    = "PGGSSENCMODE"
 	// _seriesParts is how many parts name a PHP series.
 	_seriesParts = 2
 )
@@ -70,12 +71,19 @@ func validateLocalPHP(section core.Section) error {
 }
 
 // ManagedEnv implements [core.Runtime].
-func (PHP) ManagedEnv() []string { return []string{"PHP_CLI_SERVER_WORKERS"} }
+func (PHP) ManagedEnv() []string { return []string{"PHP_CLI_SERVER_WORKERS", _gssMode} }
 
 // Env implements [core.Runtime]. More than one worker lets artisan serve answer
 // the app's requests to itself.
-func (PHP) Env(core.Config, core.Instance) []core.EnvVar {
-	return []core.EnvVar{{Name: "PHP_CLI_SERVER_WORKERS", Value: "4", Source: _php}}
+//
+// Those workers are forked, and on macOS a fork that asks Kerberos for a ticket
+// crashes, which libpq does before it connects. rig's server takes none.
+func (PHP) Env(cfg core.Config, _ core.Instance) []core.EnvVar {
+	env := []core.EnvVar{{Name: "PHP_CLI_SERVER_WORKERS", Value: "4", Source: _php}}
+	if _, ok := cfg.Services[core.ServicePostgres]; ok {
+		env = append(env, core.EnvVar{Name: _gssMode, Value: "disable", Source: _php})
+	}
+	return env
 }
 
 // protectedINI reports whether a php.ini key belongs to rig: paths, TLS and
