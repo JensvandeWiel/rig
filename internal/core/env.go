@@ -111,7 +111,7 @@ func (a *App) variables(ctx context.Context, p *Project) ([]EnvVar, error) {
 		return nil, &Error{
 			Code:    CodeUsage,
 			Message: "this checkout has no " + strings.Join(lacks, ", ") + " yet, which " + ConfigFile + " now needs",
-			Next:    "run `rig up`",
+			Next:    _runUp,
 		}
 	}
 	for _, name := range portNames(p.Config) {

@@ -71,8 +71,9 @@ func run(ctx context.Context) (int, error) {
 		Version:    cmd.Version,
 		StateDir:   stateDir,
 
-		CreateSQLite: service.CreateSQLite,
-		BackupSQLite: service.BackupSQLite,
+		CreateSQLite:  service.CreateSQLite,
+		RestoreSQLite: service.RestoreSQLite,
+		BackupSQLite:  service.BackupSQLite,
 	})
 	return cmd.Run(ctx, cmd.Options{
 		App:    app,

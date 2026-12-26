@@ -16,6 +16,9 @@ const (
 	// _backupsKept is how many backups an instance has at most.
 	_backupsKept = 5
 	_backupTime  = "20060102-150405.000000"
+	_dumpExt     = ".dump"
+	_sqliteExt   = ".sqlite"
+	_mainBackups = "_main"
 	// _listedChanges is how many changed files a refusal names.
 	_listedChanges = 5
 )
@@ -124,6 +127,10 @@ func (a *App) Prune(ctx context.Context, dir string, opts RemoveOptions) ([]Remo
 			app: a, project: project, env: env, instance: instanceOf(project.Config, shared, record),
 		}}
 		data.instance = data.u.instance
+		// What still runs there would write what the backup does not have.
+		if err = opts.Supervision.Stop(ctx, record.ID); err != nil {
+			return out, fmt.Errorf("stop the processes: %w", err)
+		}
 		backup, backupErr := data.backUp(ctx, opts)
 		if backupErr != nil {
 			return out, fmt.Errorf("back up %s before removing: %w", record.Slug, backupErr)
@@ -255,7 +262,7 @@ func (a *App) dataOf(ctx context.Context, checkout Checkout) (*instanceData, err
 
 // keepers starts the servers that hold data of the instance.
 func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]server, error) {
-	d.u.opts = UpOptions{Supervision: opts.Supervision, Notify: opts.Notify}
+	d.u.opts.Supervision, d.u.opts.Notify = opts.Supervision, opts.Notify
 	var out []server
 	for _, s := range d.u.servers() {
 		if _, ok := s.driver.(DataKeeper); !ok {
@@ -269,10 +276,29 @@ func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]serve
 	return out, nil
 }
 
-// backUp writes the development database to a file, and returns its path.
+// backupDir is where the backups of an instance are. The main checkout has no
+// slug, and no slug has an underscore.
+func (a *App) backupDir(projectID, slug string) string {
+	if slug == "" {
+		slug = _mainBackups
+	}
+	return filepath.Join(a.deps.StateDir, "backups", projectID, slug)
+}
+
+// backUp saves the development database, and forgets the oldest backups.
 func (d *instanceData) backUp(ctx context.Context, opts RemoveOptions) (string, error) {
+	file, err := d.save(ctx, opts)
+	if err != nil || file == "" {
+		return "", err
+	}
+	return file, keepNewest(filepath.Dir(file))
+}
+
+// save writes the development database to a file, and returns its path, or ""
+// when there is none.
+func (d *instanceData) save(ctx context.Context, opts RemoveOptions) (string, error) {
 	a := d.u.app
-	dir := filepath.Join(a.deps.StateDir, "backups", d.instance.ProjectID, d.instance.Slug)
+	dir := a.backupDir(d.instance.ProjectID, d.instance.Slug)
 	if err := os.MkdirAll(dir, _stateDirPerm); err != nil {
 		return "", fmt.Errorf("make the backup folder: %w", err)
 	}
@@ -286,34 +312,58 @@ func (d *instanceData) backUp(ctx context.Context, opts RemoveOptions) (string, 
 		if !ok {
 			continue
 		}
-		file += ".dump"
+		file += _dumpExt
 		opts.Notify("Backing up " + d.instance.Database() + " ...")
 		if err = keeper.Backup(ctx, s.instance, d.instance, file); err != nil {
 			return "", err
 		}
-		return file, keepNewest(dir)
+		return file, nil
 	}
 	// Without a database server the data is a file of the checkout.
 	if a.deps.BackupSQLite == nil {
 		return "", nil
 	}
-	file += ".sqlite"
+	file += _sqliteExt
 	made, err := a.deps.BackupSQLite(d.instance.Root, file)
 	if err != nil || !made {
 		return "", err
 	}
-	return file, keepNewest(dir)
+	return file, nil
+}
+
+// backups lists the backups in a folder, oldest first. What SQLite kept beside
+// a database is not one of its own.
+func backups(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list the backups: %w", err)
+	}
+	var out []string
+	for _, entry := range entries {
+		if ext := filepath.Ext(entry.Name()); ext == _dumpExt || ext == _sqliteExt {
+			out = append(out, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return out, nil
 }
 
 // keepNewest removes all but the newest backups; their names sort by time.
 func keepNewest(dir string) error {
-	entries, err := os.ReadDir(dir)
+	all, err := backups(dir)
 	if err != nil {
-		return fmt.Errorf("list the backups: %w", err)
+		return err
 	}
-	for _, entry := range entries[:max(0, len(entries)-_backupsKept)] {
-		if err = os.Remove(filepath.Join(dir, entry.Name())); err != nil {
-			return fmt.Errorf("remove an old backup: %w", err)
+	if len(all) <= _backupsKept {
+		return nil
+	}
+	for _, file := range all[:len(all)-_backupsKept] {
+		for _, suffix := range []string{"", "-wal", "-journal"} {
+			if err = os.Remove(file + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("remove an old backup: %w", err)
+			}
 		}
 	}
 	return nil

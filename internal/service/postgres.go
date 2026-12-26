@@ -29,6 +29,8 @@ const (
 	_maintenance = "postgres"
 	// The SQLSTATE of a refused password.
 	_wrongPassword = "28P01"
+	// The SQLSTATE of a database that has sessions.
+	_objectInUse = "55006"
 )
 
 // _access says who may connect to what. The test databases, and those that

@@ -31,6 +31,20 @@ type DataKeeper interface {
 	Backup(ctx context.Context, server ServiceInstance, instance Instance, file string) error
 	// Drop deletes all of the instance's data, test data included.
 	Drop(ctx context.Context, server ServiceInstance, instance Instance) error
+	// Empty deletes the development data only. Provision makes it anew.
+	Empty(ctx context.Context, server ServiceInstance, instance Instance) error
+	// Load puts a backup into the development data, which Provision just made.
+	Load(ctx context.Context, server ServiceInstance, instance Instance, file string) error
+	// Snapshot copies the development data under a name of the project.
+	Snapshot(ctx context.Context, server ServiceInstance, instance Instance, name string, replace bool) error
+	// HasSnapshot reports whether the project has a snapshot of that name.
+	HasSnapshot(ctx context.Context, server ServiceInstance, instance Instance, name string) (bool, error)
+	// Clone makes the development data from a snapshot. It reports false, and
+	// changes nothing, when there is no such snapshot or there is data already.
+	Clone(ctx context.Context, server ServiceInstance, instance Instance, name string) (bool, error)
+	// Shell is the command, and what it needs in its environment, that opens
+	// the development data.
+	Shell(server ServiceInstance, instance Instance) ([]string, []string, error)
 }
 
 // checkServices lets each driver look at the settings of its service.

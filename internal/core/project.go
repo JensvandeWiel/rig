@@ -40,6 +40,9 @@ type Deps struct {
 	// BackupSQLite copies the database file of a checkout; false without one.
 	BackupSQLite func(root, file string) (bool, error)
 	CreateSQLite func(root string) (bool, error)
+	// RestoreSQLite puts a backup in place of the database file of a checkout,
+	// or removes it without one.
+	RestoreSQLite func(root, file string) error
 	// PortFree reports whether a port can be listened on. Nil tries it.
 	PortFree func(port int) bool
 	// Listening reports whether something answers on a port. Nil tries it.

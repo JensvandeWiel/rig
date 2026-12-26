@@ -104,6 +104,8 @@ func (d *fakeDaemon) Logs(
 type fakeDriver struct {
 	// dropped collects the databases that were dropped.
 	dropped *[]string
+	// backedUp is told when a backup is made.
+	backedUp func(core.Instance)
 }
 
 func (fakeDriver) Kind() core.ServiceKind             { return core.ServicePostgres }
@@ -116,7 +118,33 @@ func (fakeDriver) Prepare(context.Context, core.ServiceInstance, core.Instance) 
 func (fakeDriver) Provision(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
 func (d fakeDriver) Backup(_ context.Context, _ core.ServiceInstance, instance core.Instance, file string) error {
+	if d.backedUp != nil {
+		d.backedUp(instance)
+	}
 	return os.WriteFile(file, []byte(instance.Database()), 0o600)
+}
+
+func (fakeDriver) Empty(context.Context, core.ServiceInstance, core.Instance) error { return nil }
+
+func (d fakeDriver) Load(_ context.Context, _ core.ServiceInstance, _ core.Instance, file string) error {
+	_, err := os.Stat(file)
+	return err
+}
+
+func (fakeDriver) Snapshot(context.Context, core.ServiceInstance, core.Instance, string, bool) error {
+	return nil
+}
+
+func (fakeDriver) HasSnapshot(context.Context, core.ServiceInstance, core.Instance, string) (bool, error) {
+	return false, nil
+}
+
+func (fakeDriver) Clone(context.Context, core.ServiceInstance, core.Instance, string) (bool, error) {
+	return false, nil
+}
+
+func (fakeDriver) Shell(core.ServiceInstance, core.Instance) ([]string, []string, error) {
+	return []string{"psql"}, []string{"PGHOST=127.0.0.1"}, nil
 }
 
 func (d fakeDriver) Drop(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
@@ -133,6 +161,16 @@ type session struct {
 	stdout  bytes.Buffer
 	stderr  bytes.Buffer
 	dropped []string
+	// writing are the processes that still ran while a backup was made.
+	writing []string
+}
+
+func (s *session) backedUp(instance core.Instance) {
+	for _, process := range s.daemon.processes {
+		if process.Key.Instance == instance.ID {
+			s.writing = append(s.writing, process.Key.Name)
+		}
+	}
 }
 
 // newSession sets up a Laravel project, with only Nix and the command faked.
@@ -163,14 +201,15 @@ func newSession(t *testing.T) *session {
 			Provider:   fakeProvider{},
 			Frameworks: []core.Framework{framework.Laravel{}},
 			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
-			Services:   []core.ServiceDriver{fakeDriver{dropped: &s.dropped}},
+			Services:   []core.ServiceDriver{fakeDriver{dropped: &s.dropped, backedUp: s.backedUp}},
 			Version:    cmd.Version,
 			StateDir:   filepath.Join(dir, "state"),
 
-			CreateSQLite: service.CreateSQLite,
-			BackupSQLite: service.BackupSQLite,
-			PortFree:     func(int) bool { return true },
-			Listening:    func(int) bool { return true },
+			CreateSQLite:  service.CreateSQLite,
+			BackupSQLite:  service.BackupSQLite,
+			RestoreSQLite: service.RestoreSQLite,
+			PortFree:      func(int) bool { return true },
+			Listening:     func(int) bool { return true },
 		}),
 		Runner:      s.runner,
 		Daemon:      s.daemon,

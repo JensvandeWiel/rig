@@ -98,6 +98,49 @@ func checkWorktree(t *testing.T, m *machine, mainWeb int) {
 	checkRemoval(t, m, other.root)
 }
 
+// Snapshots and backups bring data back, and a new worktree starts from the
+// default snapshot.
+func checkDatabase(t *testing.T, m *machine) {
+	t.Helper()
+	const (
+		addLater = `\App\Models\User::factory()->create(["email" => "later@example.com"]);`
+		later    = "kept@example.com,later@example.com,test@example.com"
+	)
+	users := func(want, after string) {
+		t.Helper()
+		if got := m.tinker(t, _listUsers); got != want {
+			t.Errorf("after %s, users %q", after, got)
+		}
+	}
+	m.run(t, "db", "snapshot")
+	m.tinker(t, addLater)
+	m.run(t, "db", "reset")
+	users("test@example.com", "reset")
+	m.run(t, "db", "restore")
+	users(later, "restoring the last backup")
+	m.run(t, "db", "restore", "default")
+	users(_allUsers, "restoring the snapshot")
+	got := m.run(t, "db", "shell", "--", "-tAc", "select current_user, count(*) from users")
+	if strings.TrimSpace(got) != "rig_dev|2" {
+		t.Errorf("shell %q", got)
+	}
+
+	m.run(t, "wt", "add", "copy")
+	copied := *m
+	copied.root = filepath.Join(filepath.Dir(m.root), "shop-copy")
+	if users := copied.tinker(t, _listUsers); users != _allUsers {
+		t.Errorf("the new worktree has users %q", users)
+	}
+	// The tests have no way into it, and its own database is closed to them.
+	copied.run(t, "exec", "php", _artisanFile, "test")
+	if users := copied.tinker(t, _listUsers); users != _allUsers {
+		t.Errorf("after its tests, the new worktree has users %q", users)
+	}
+	copied.run(t, "down")
+	m.run(t, "wt", "rm", "copy")
+	users(_allUsers, "removing the copy")
+}
+
 // Removing a worktree takes its databases, after a backup, and nothing else.
 func checkRemoval(t *testing.T, m *machine, root string) {
 	t.Helper()
@@ -390,6 +433,7 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	}
 
 	checkWorktree(t, m, web)
+	checkDatabase(t, m)
 
 	// Again: nothing is seeded over what is there.
 	m.run(t, "up")

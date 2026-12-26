@@ -137,7 +137,7 @@ func (c *cli) root(ctx context.Context, ran *bool) *cobra.Command {
 		c.direnvCommand(),
 		c.upCommand(),
 		c.downCommand(),
-		c.worktreeCommand(),
+		c.worktreeCommand(), c.databaseCommand(),
 		c.hookCommand(),
 		c.statusCommand(),
 		c.logsCommand(),

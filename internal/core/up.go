@@ -120,6 +120,8 @@ type up struct {
 	done map[string]string
 	// madeSQLite says that the database file was not there, or empty.
 	madeSQLite bool
+	// clone says that a worktree without data starts from the default snapshot.
+	clone bool
 }
 
 // Up gives the checkout around dir its names, databases and dependencies, and
@@ -133,7 +135,7 @@ func (a *App) Up(ctx context.Context, dir string, opts UpOptions) (Running, erro
 	if err != nil {
 		return Running{}, err
 	}
-	u := &up{app: a, opts: opts, project: project, instance: instance}
+	u := &up{app: a, opts: opts, project: project, instance: instance, clone: instance.Slug != ""}
 	if err = u.run(ctx, dir); err != nil {
 		return Running{}, err
 	}
@@ -200,16 +202,9 @@ func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("list the processes: %w", err)
 	}
-	// Also what rig.toml no longer names, such as after a change of branch.
-	stopped := false
-	for _, process := range running {
-		if a.isService(process.Key.Name) {
-			continue
-		}
-		if err = opts.Supervision.StopProcess(ctx, process.Key); err != nil {
-			return false, fmt.Errorf("stop %s: %w", process.Key.Name, err)
-		}
-		stopped = true
+	stopped, err := a.stopApp(ctx, opts.Supervision, running)
+	if err != nil {
+		return false, err
 	}
 	if !stopped {
 		return false, nil
@@ -224,6 +219,23 @@ func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, er
 		return false, err
 	}
 	return true, u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
+}
+
+// stopApp stops the application's processes of those that run, and leaves the
+// servers. It reports whether any ran.
+func (a *App) stopApp(ctx context.Context, supervision Supervision, running []ProcessStatus) (bool, error) {
+	stopped := false
+	// Also what rig.toml no longer names, such as after a change of branch.
+	for _, process := range running {
+		if a.isService(process.Key.Name) {
+			continue
+		}
+		if err := supervision.StopProcess(ctx, process.Key); err != nil {
+			return false, fmt.Errorf("stop %s: %w", process.Key.Name, err)
+		}
+		stopped = true
+	}
+	return stopped, nil
 }
 
 // isService reports whether a process of an instance is one of its servers.
@@ -376,7 +388,10 @@ func (u *up) startServices(ctx context.Context) error {
 	if _, ok := databaseServer(u.project.Config); ok || u.app.deps.CreateSQLite == nil {
 		return nil
 	}
-	var err error
+	err := u.cloneSQLite()
+	if err != nil {
+		return err
+	}
 	u.madeSQLite, err = u.app.deps.CreateSQLite(u.project.Checkout.Root)
 	return err
 }
@@ -401,6 +416,9 @@ func (u *up) startService(ctx context.Context, s server) error {
 	}
 	ready, cancel := context.WithTimeout(ctx, _serviceTimeout)
 	defer cancel()
+	if err = u.cloneData(ready, s); err != nil {
+		return err
+	}
 	if err = s.driver.Provision(ready, s.instance, u.instance); err != nil {
 		log := filepath.Join(u.app.deps.StateDir, "logs", s.key.Instance, s.key.Name+".log")
 		return &Error{Code: CodeProvider, Message: err.Error(), Next: "look at " + log}

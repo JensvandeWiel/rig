@@ -29,6 +29,10 @@ rig wt ls           # the worktrees and their ports
 rig wt cd billing   # needs: eval "$(rig hook zsh)"
 rig wt rm billing   # remove it and its data, after a backup
 rig wt prune        # clean up after worktrees removed some other way
+rig db snapshot     # keep the database; new worktrees start from this copy
+rig db restore      # the last backup back, or a snapshot or backup by name
+rig db reset        # back up, empty, migrate and seed
+rig db shell        # psql or sqlite3 on the development database
 ```
 
 `rig up` also installs dependencies from the lock files, creates `.env` and
@@ -49,6 +53,12 @@ in no commit, unless you give `--force`. `rig wt prune` does the same for the
 data of worktrees whose folder is already gone. The five newest backups of each
 worktree are kept in `backups/` in the state directory of `rig`
 (`~/.local/state/rig`).
+
+`rig db snapshot [name]` keeps a copy of the development database, named
+`default` without a name; `--force` replaces one. A new worktree starts from
+`default` when there is one, and is not seeded then. `reset` and `restore` back
+the database up first, and `restore <name>` also finds the backups of a removed
+worktree by its name. These stop the application's processes while they work.
 
 Xdebug is in every toolchain and off. `rig php xdebug on` writes it to
 `rig.local.toml`, which git ignores, and restarts the processes of the checkout.

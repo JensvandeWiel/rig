@@ -3,13 +3,18 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/JensvandeWiel/rig/internal/core"
 )
@@ -96,4 +101,186 @@ func (Postgres) Drop(ctx context.Context, _ core.ServiceInstance, instance core.
 		}
 		return nil
 	})
+}
+
+// _nameLimit is the longest name PostgreSQL takes.
+const _nameLimit = 63
+
+// snapshotName is the database that holds a snapshot. No name of an instance
+// has a dot.
+func snapshotName(instance core.Instance, name string) string {
+	full := core.DatabaseName(instance.Name, "") + "." + name
+	if len(full) <= _nameLimit {
+		return full
+	}
+	sum := sha256.Sum256([]byte(full))
+	return full[:_nameLimit-9] + "." + hex.EncodeToString(sum[:4])
+}
+
+// admin runs use as the superuser on the maintenance database.
+func admin(ctx context.Context, instance core.Instance, use func(*pgx.Conn) error) error {
+	address, err := adminAddress(instance, _maintenance)
+	if err != nil {
+		return err
+	}
+	return session(ctx, address, use)
+}
+
+func databaseExists(ctx context.Context, c *pgx.Conn, name string) (bool, error) {
+	var found bool
+	err := c.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look for %s: %w", name, err)
+	}
+	return found, nil
+}
+
+// copyDatabase makes target from source, file by file, which keeps both fast
+// and, on macOS, without using disk until they differ.
+func copyDatabase(ctx context.Context, c *pgx.Conn, source, target string) error {
+	if runtime.GOOS == "darwin" {
+		// Servers older than 18 do not know it, and copy all the same.
+		_, _ = c.Exec(ctx, "SET file_copy_method = clone")
+	}
+	err := exec(ctx, c, "CREATE DATABASE "+identifier(target)+" TEMPLATE "+identifier(source)+
+		" STRATEGY file_copy OWNER "+identifier(core.RoleDev))
+	if failure, ok := errors.AsType[*pgconn.PgError](err); ok && failure.Code == _objectInUse {
+		return &core.Error{
+			Code:    core.CodeUsage,
+			Message: "another program is connected to " + source + ": " + failure.Detail,
+			Next:    "close it, such as a database client or tinker, and try again",
+		}
+	}
+	return err
+}
+
+// Empty implements [core.DataKeeper].
+func (Postgres) Empty(ctx context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	return admin(ctx, instance, func(c *pgx.Conn) error {
+		return exec(ctx, c, "DROP DATABASE IF EXISTS "+identifier(instance.Database())+" WITH (FORCE)")
+	})
+}
+
+// HasSnapshot implements [core.DataKeeper].
+func (Postgres) HasSnapshot(
+	ctx context.Context, _ core.ServiceInstance, instance core.Instance, name string,
+) (bool, error) {
+	var found bool
+	err := admin(ctx, instance, func(c *pgx.Conn) error {
+		var err error
+		found, err = databaseExists(ctx, c, snapshotName(instance, name))
+		return err
+	})
+	return found, err
+}
+
+// Snapshot implements [core.DataKeeper]. A snapshot is a database nobody may
+// connect to.
+func (Postgres) Snapshot(
+	ctx context.Context, _ core.ServiceInstance, instance core.Instance, name string, replace bool,
+) error {
+	target := snapshotName(instance, name)
+	partial := snapshotName(instance, name+".new")
+	return admin(ctx, instance, func(c *pgx.Conn) error {
+		if err := exec(ctx, c, "DROP DATABASE IF EXISTS "+identifier(partial)+" WITH (FORCE)"); err != nil {
+			return err
+		}
+		// Made beside the old one, which stays when this fails.
+		if err := copyDatabase(ctx, c, instance.Database(), partial); err != nil {
+			return err
+		}
+		statements := []string{
+			"REVOKE CONNECT, TEMPORARY ON DATABASE " + identifier(partial) + " FROM PUBLIC",
+			"ALTER DATABASE " + identifier(partial) + " ALLOW_CONNECTIONS false",
+		}
+		if replace {
+			statements = append(statements, "DROP DATABASE IF EXISTS "+identifier(target)+" WITH (FORCE)")
+		}
+		statements = append(statements,
+			"ALTER DATABASE "+identifier(partial)+" RENAME TO "+identifier(target))
+		return exec(ctx, c, statements...)
+	})
+}
+
+// Clone implements [core.DataKeeper].
+func (Postgres) Clone(
+	ctx context.Context, _ core.ServiceInstance, instance core.Instance, name string,
+) (bool, error) {
+	address, err := adminAddress(instance, _maintenance)
+	if err != nil {
+		return false, err
+	}
+	// The server may have only just started.
+	if err = until(ctx, "PostgreSQL", func(ctx context.Context) error {
+		return session(ctx, address, func(c *pgx.Conn) error { return c.Ping(ctx) })
+	}); err != nil {
+		return false, err
+	}
+	var made bool
+	err = session(ctx, address, func(c *pgx.Conn) error {
+		source := snapshotName(instance, name)
+		has, failed := databaseExists(ctx, c, source)
+		if failed != nil || !has {
+			return failed
+		}
+		if has, failed = databaseExists(ctx, c, instance.Database()); failed != nil || has {
+			return failed
+		}
+		if failed = copyDatabase(ctx, c, source, instance.Database()); failed != nil {
+			return failed
+		}
+		made = true
+		return nil
+	})
+	return made, err
+}
+
+// Load implements [core.DataKeeper]. It restores as the role that owns the
+// data: what a dump holds, such as a function in a check, is not to run as the
+// superuser.
+func (p Postgres) Load(
+	ctx context.Context, server core.ServiceInstance, instance core.Instance, file string,
+) error {
+	number, err := port(instance, core.ServicePostgres)
+	if err != nil {
+		return err
+	}
+	password, err := secret(instance, core.RoleDev)
+	if err != nil {
+		return err
+	}
+	restore, err := binary(server.Toolchain, "pg_restore")
+	if err != nil {
+		return err
+	}
+	var output bytes.Buffer
+	args := []string{
+		restore, "--exit-on-error", "--no-owner", "--no-privileges", "--no-comments", "--host=" + _host,
+		"--port=" + number, "--username=" + core.RoleDev, "--no-password", "--dbname=" + instance.Database(), file,
+	}
+	env := append(serverEnv(server.Toolchain), "PGPASSWORD="+password, "PGGSSENCMODE=disable")
+	if err = p.Runner.Run(ctx, server.Dir, args, env, &output, &output); err != nil {
+		return fmt.Errorf("load %s: %w: %s", file, err, output.String())
+	}
+	return nil
+}
+
+// Shell implements [core.DataKeeper].
+func (Postgres) Shell(server core.ServiceInstance, instance core.Instance) ([]string, []string, error) {
+	number, err := port(instance, core.ServicePostgres)
+	if err != nil {
+		return nil, nil, err
+	}
+	password, err := secret(instance, core.RoleDev)
+	if err != nil {
+		return nil, nil, err
+	}
+	psql, err := binary(server.Toolchain, "psql")
+	if err != nil {
+		return nil, nil, err
+	}
+	return []string{psql}, []string{
+		"PGHOST=" + _host, "PGPORT=" + number, "PGUSER=" + core.RoleDev, "PGPASSWORD=" + password,
+		"PGDATABASE=" + instance.Database(), "PGGSSENCMODE=disable",
+	}, nil
 }

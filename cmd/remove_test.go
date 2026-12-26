@@ -108,4 +108,7 @@ func TestWorktreePrune(t *testing.T) {
 	if !slices.Equal(s.dropped, []string{"shop__two"}) || !strings.Contains(s.stdout.String(), "Its database is in ") {
 		t.Errorf("dropped %v, said %q", s.dropped, &s.stdout)
 	}
+	if len(s.writing) != 0 {
+		t.Errorf("backed up while %v ran", s.writing)
+	}
 }
