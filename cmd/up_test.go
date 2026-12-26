@@ -48,7 +48,8 @@ func TestUpAndDown(t *testing.T) {
 	s.options.Environ = append(s.options.Environ, "API_TOKEN=secret", "HOME=/home/dev")
 
 	first := []string{
-		"composer install --no-interaction", "php artisan key:generate --ansi", "php artisan migrate --seed",
+		"composer install --no-interaction", "php artisan key:generate --ansi",
+		"php artisan migrate", "php artisan migrate --seed",
 	}
 	if ran := s.up(t); !slices.Equal(ran, first) {
 		t.Errorf("the first up ran %q", ran)
@@ -173,6 +174,25 @@ func TestUpSeedsASQLiteFileOnce(t *testing.T) {
 	}
 	if !seeds() {
 		t.Error("a file made anew was not seeded")
+	}
+}
+
+// A seeder that stopped halfway may fail on what it left, forever.
+func TestUpGivesSeedingUpTheSecondTime(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.write(t, ".env.example", "APP_KEY=\nDB_CONNECTION=pgsql\n")
+	s.expect(t, 0, "", "init")
+	s.expect(t, 0, "y\n", "approve")
+	s.runner.fail = "php artisan migrate --seed"
+	for range 2 {
+		s.expect(t, 1, "", "up")
+	}
+	if !strings.Contains(s.stderr.String(), "rig exec php artisan migrate:fresh --seed") {
+		t.Errorf("does not say how to start over: %q", &s.stderr)
+	}
+	if ran := s.up(t); slices.Contains(ran, s.runner.fail) {
+		t.Errorf("seeded a third time: %q", ran)
 	}
 }
 

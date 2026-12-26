@@ -302,6 +302,17 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	}
 	m.get(t, web)
 
+	// A project with its own flake gets the guard all the same.
+	exports := m.run(t, "env", "--export", "bash", "--no-toolchain")
+	for _, want := range []string{"export PHP_INI_SCAN_DIR=", "export RIG_ROOT=", "export RIG_MANAGED="} {
+		if !strings.Contains(exports, want) {
+			t.Errorf("--no-toolchain lacks %q", want)
+		}
+	}
+	if strings.Contains(exports, "export PATH=") {
+		t.Error("--no-toolchain exports a PATH")
+	}
+
 	// Again: nothing is seeded over what is there.
 	m.run(t, "up")
 	if got := m.tinker(t, _listUsers); got != _allUsers {

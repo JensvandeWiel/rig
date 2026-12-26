@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,11 +37,16 @@ func (fakeProvider) Environment(context.Context, core.ProviderLock) (core.Enviro
 type fakeRunner struct {
 	args, env []string
 	ran       []string
+	// fail is a command that fails.
+	fail string
 }
 
 func (r *fakeRunner) Run(_ context.Context, _ string, args, env []string, _, _ io.Writer) error {
 	r.env = env
 	r.ran = append(r.ran, strings.Join(args, " "))
+	if strings.Join(args, " ") == r.fail {
+		return errors.New("exit status 1")
+	}
 	return nil
 }
 

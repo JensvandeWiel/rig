@@ -134,6 +134,7 @@ func (Laravel) Setup(core.Config) core.Setup {
 		}},
 		Migrate:  []string{_php, _artisan, "migrate"},
 		SeedArgs: []string{"--seed"},
+		Reseed:   []string{_php, _artisan, "migrate:fresh", "--seed"},
 	}
 }
 

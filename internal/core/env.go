@@ -26,7 +26,10 @@ type EnvVar struct {
 type Resolved struct {
 	// Toolchain is what the provider adds to every mode.
 	Toolchain Environment `json:"toolchain"`
-	Mode      EnvMode     `json:"mode"`
+	// Guard are the names in Toolchain.Vars that keep tests apart. They go also
+	// where the toolchain itself does not, to a project's own flake.
+	Guard []string `json:"guard,omitempty"`
+	Mode  EnvMode  `json:"mode"`
 	// Variables are injected into processes in process mode only. In file mode
 	// they go into .env, and in off mode they are only shown.
 	Variables []EnvVar `json:"variables,omitempty"`

@@ -26,7 +26,7 @@ func (c *cli) envCommand() *cobra.Command {
 				return err
 			}
 			if noToolchain {
-				env.Toolchain = core.Environment{}
+				env.Toolchain = guardOnly(env)
 			}
 			if shell != "" {
 				return c.print(env, envbuild.Export(c.opts.Environ, env))
@@ -37,6 +37,16 @@ func (c *cli) envCommand() *cobra.Command {
 	command.Flags().StringVar(&shell, "export", "", "print export lines for bash or zsh")
 	command.Flags().BoolVar(&noToolchain, "no-toolchain", false, "leave out the toolchain, for your own flake")
 	return command
+}
+
+// guardOnly is what is left of the toolchain for a project with its own flake:
+// without the guard a test run there would empty the development database.
+func guardOnly(env core.Resolved) core.Environment {
+	vars := map[string]string{}
+	for _, name := range env.Guard {
+		vars[name] = env.Toolchain.Vars[name]
+	}
+	return core.Environment{Vars: vars}
 }
 
 // describe lists an environment with the source of each variable.

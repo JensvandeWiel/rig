@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 )
 
 // TestPlan is what a framework says about its test runs: how to tell one, and
@@ -101,6 +102,7 @@ func (a *App) guard(ctx context.Context, p *Project, resolved *Resolved) error {
 			return fmt.Errorf("guard %s: %w", runtime.Name(), guardErr)
 		}
 		maps.Copy(vars, added)
+		resolved.Guard = append(resolved.Guard, slices.Sorted(maps.Keys(added))...)
 	}
 	if len(vars) > 0 {
 		resolved.Toolchain.Vars = vars

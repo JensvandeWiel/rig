@@ -51,9 +51,14 @@ checkout's, and gives test runs (PHPUnit, Pest, `artisan test`,
 runs are refused while a checkout has no database of its own, and so is
 `artisan dusk`.
 
-The guard does not cover a PHP that does not load it (your IDE's own, or the one
-of your flake), `php -r`, `php -n`, `php -d auto_prepend_file=...`, Codeception,
-Behat, a copy of a test runner under another name, or `env.mode = "off"`.
+With your own flake (`use flake` in `.envrc`), `rig` adds its variables and the
+guard, not the toolchain. Build PHP there with this repository's
+`lib.mkToolchain` from your `rig.lock`: the guard's ini directories are those of
+the locked PHP.
+
+The guard does not cover a PHP that does not load it (your IDE's own),
+`php -r`, `php -n`, `php -d auto_prepend_file=...`, Codeception, Behat, a copy of
+a test runner under another name, or `env.mode = "off"`.
 
 There are no releases yet. Build it with
 `nix develop --command go build -o bin/rig ./cmd/rig`.

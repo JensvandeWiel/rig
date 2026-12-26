@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JensvandeWiel/rig/internal/core"
 )
 
 func (s *session) local(t *testing.T) string {
@@ -45,6 +47,18 @@ func TestPHPXdebug(t *testing.T) {
 
 	s.up(t)
 	before := s.processNames()
+	// What a change of branch took out of rig.toml runs still, and a newer rig
+	// ends the servers with the daemon it replaces.
+	for i := range s.daemon.processes {
+		if s.daemon.processes[i].Key.Name == "web" {
+			old := s.daemon.processes[i]
+			old.Key.Name = "old-worker"
+			s.daemon.processes = append(s.daemon.processes, old)
+		}
+	}
+	s.daemon.processes = slices.DeleteFunc(s.daemon.processes, func(p core.ProcessStatus) bool {
+		return strings.HasPrefix(p.Key.Name, "postgres")
+	})
 	s.runner.ran = nil
 	s.expect(t, 0, "", "php", "xdebug", "off", "--json")
 	if got := s.stdout.String(); got != `{"restarted":true}`+"\n" {
@@ -54,7 +68,7 @@ func TestPHPXdebug(t *testing.T) {
 		t.Errorf("rig.local.toml %q", got)
 	}
 	// The server keeps running: others may be using it.
-	if slices.Sort(s.daemon.stopped); !slices.Equal(s.daemon.stopped, []string{"queue", "web"}) {
+	if slices.Sort(s.daemon.stopped); !slices.Equal(s.daemon.stopped, []string{"old-worker", "queue", "web"}) {
 		t.Errorf("stopped %q", s.daemon.stopped)
 	}
 	// A restart sets nothing up again.

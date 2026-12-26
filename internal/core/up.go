@@ -59,6 +59,8 @@ type Setup struct {
 	// time.
 	Migrate  []string
 	SeedArgs []string
+	// Reseed empties the database and seeds it, for the user to run.
+	Reseed []string
 }
 
 // Installer is a runtime whose dependencies `up` installs.
@@ -198,9 +200,10 @@ func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("list the processes: %w", err)
 	}
+	// Also what rig.toml no longer names, such as after a change of branch.
 	stopped := false
 	for _, process := range running {
-		if _, ours := project.Config.Processes[process.Key.Name]; !ours {
+		if a.isService(process.Key.Name) {
 			continue
 		}
 		if err = opts.Supervision.StopProcess(ctx, process.Key); err != nil {
@@ -212,10 +215,22 @@ func (a *App) restart(ctx context.Context, dir string, opts UpOptions) (bool, er
 		return false, nil
 	}
 	u := &up{app: a, opts: opts, project: project, instance: instance, env: env}
+	// Those that run are left alone. A newer rig replaces the daemon, which
+	// ends them with it.
+	if err = u.startServices(ctx); err != nil {
+		return false, err
+	}
 	if err = u.startProcesses(ctx); err != nil {
 		return false, err
 	}
 	return true, u.writeState(_stampFile, []byte(time.Now().Format(time.RFC3339Nano)+"\n"))
+}
+
+// isService reports whether a process of an instance is one of its servers.
+func (a *App) isService(name string) bool {
+	return slices.ContainsFunc(a.deps.Services, func(driver ServiceDriver) bool {
+		return driver.Kind().String() == name
+	})
 }
 
 // check refuses what `up` cannot do yet, before it changes anything.
@@ -497,20 +512,49 @@ func (u *up) migrate(ctx context.Context, setup Setup) error {
 	if err != nil {
 		return err
 	}
-	args := setup.Migrate
-	if u.unseeded(key) {
-		// Noted first: seeding that fails is tried again, although the database
-		// is no longer empty then.
+	seeding := u.unseeded(key)
+	again := u.done[_seedStep] == _seedPending
+	// Noted first: what fails now is tried again, although the database is no
+	// longer empty then.
+	if seeding {
 		if err = u.record(seed.Name, _seedPending); err != nil {
 			return err
 		}
-		args = slices.Concat(args, setup.SeedArgs)
 	}
-	u.opts.Notify("Running " + strings.Join(args, " ") + " ...")
-	if err = u.opts.Host.Run(ctx, u.project.Checkout.Root, args, u.env); err != nil {
-		return fmt.Errorf("migrate: %w", err)
+	if err = u.runMigrate(ctx, setup.Migrate); err != nil {
+		return err
+	}
+	if seeding {
+		if err = u.runMigrate(ctx, slices.Concat(setup.Migrate, setup.SeedArgs)); err != nil {
+			return u.seedFailed(err, key, again, setup)
+		}
 	}
 	return u.record(seed.Name, key)
+}
+
+func (u *up) runMigrate(ctx context.Context, args []string) error {
+	u.opts.Notify("Running " + strings.Join(args, " ") + " ...")
+	if err := u.opts.Host.Run(ctx, u.project.Checkout.Root, args, u.env); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return nil
+}
+
+// seedFailed gives seeding up the second time: a seeder that stopped halfway
+// may never succeed on what it left, and `up` would stay stuck on it.
+func (u *up) seedFailed(failure error, key string, again bool, setup Setup) error {
+	if !again || len(setup.Reseed) == 0 {
+		return failure
+	}
+	if err := u.record(_seedStep, key); err != nil {
+		return errors.Join(failure, err)
+	}
+	return &Error{
+		Code:    CodeProvider,
+		Message: "seeding failed twice, and `rig up` will not try again: " + failure.Error(),
+		Next: "run `rig up`, and to start the database over `rig exec " +
+			strings.Join(setup.Reseed, " ") + "`, which empties it",
+	}
 }
 
 // unseeded reports whether the database still has to be seeded. A server has a
