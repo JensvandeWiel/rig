@@ -31,6 +31,11 @@ func (r *Registry) RecordEnvrc(ctx context.Context, projectID, hash string) erro
 	return r.client.post(ctx, _pathEnvrc, envrc{ProjectID: projectID, Hash: hash})
 }
 
+// Delete implements [core.Registry].
+func (r *Registry) Delete(ctx context.Context, ids ...string) error {
+	return r.client.post(ctx, _pathForget, ids)
+}
+
 // Save implements [core.Registry].
 func (r *Registry) Save(ctx context.Context, records ...core.Record) error {
 	return r.client.post(ctx, _pathRecords, records)

@@ -1,0 +1,354 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	// _backupsKept is how many backups an instance has at most.
+	_backupsKept = 5
+	_backupTime  = "20060102-150405.000000"
+	// _listedChanges is how many changed files a refusal names.
+	_listedChanges = 5
+)
+
+// Removed is what became of a worktree.
+type Removed struct {
+	Root string `json:"root"`
+	Slug string `json:"slug,omitempty"`
+	// Backup is the file with its development database, or empty when it had
+	// none.
+	Backup string `json:"backup,omitempty"`
+}
+
+// RemoveOptions is what removing works with.
+type RemoveOptions struct {
+	Supervision Supervision
+	// Notify tells the user what happens.
+	Notify func(message string)
+	// Force removes a worktree with changes that are in no commit.
+	Force bool
+}
+
+// RemoveWorktree removes a worktree of the project around dir with its data,
+// after backing up its development database. It never deletes the branch.
+func (a *App) RemoveWorktree(ctx context.Context, dir, name string, opts RemoveOptions) (Removed, error) {
+	checkout, err := a.deps.Repository.Find(ctx, dir)
+	if err != nil {
+		return Removed{}, fmt.Errorf("find the checkout: %w", err)
+	}
+	tree, err := a.Worktree(ctx, dir, name)
+	if err != nil {
+		return Removed{}, err
+	}
+	refuse := func(message, next string) (Removed, error) {
+		return Removed{}, &Error{Code: CodeUsage, Message: message, Next: next}
+	}
+	if tree.Main {
+		return refuse("that is the main checkout, which rig does not remove", "see `rig wt ls`")
+	}
+	if tree.Root == checkout.Root {
+		return refuse("you are in that worktree", "run this from another checkout")
+	}
+	if !exists(tree.Root) {
+		return refuse(tree.Root+" is not there", "run `rig wt prune`")
+	}
+	target, err := a.deps.Repository.Find(ctx, tree.Root)
+	if err != nil {
+		return Removed{}, fmt.Errorf("find the worktree: %w", err)
+	}
+	if !opts.Force {
+		if err = a.clean(ctx, target); err != nil {
+			return Removed{}, err
+		}
+	}
+	removed := Removed{Root: tree.Root}
+	data, err := a.dataOf(ctx, target)
+	if err != nil && !errors.Is(err, errNoData) {
+		return Removed{}, err
+	}
+	if data != nil {
+		removed.Slug = data.instance.Slug
+		if err = opts.Supervision.Stop(ctx, data.instance.ID); err != nil {
+			return Removed{}, fmt.Errorf("stop the processes: %w", err)
+		}
+		// Before anything is deleted.
+		if removed.Backup, err = data.backUp(ctx, opts); err != nil {
+			return Removed{}, fmt.Errorf("back up before removing: %w", err)
+		}
+	}
+	if err = a.deps.Repository.RemoveTree(ctx, checkout, tree.Root); err != nil {
+		return Removed{}, &Error{Code: CodeUsage, Message: "git cannot remove the worktree: " + err.Error()}
+	}
+	if data == nil {
+		return removed, nil
+	}
+	return removed, data.discard(ctx, opts)
+}
+
+// Prune removes the data of worktrees of this project whose folder is gone,
+// after backing up their development databases.
+func (a *App) Prune(ctx context.Context, dir string, opts RemoveOptions) ([]Removed, error) {
+	project, err := a.Load(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	env, err := a.Environment(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	projectID, err := a.deps.Repository.ProjectID(ctx, project.Checkout)
+	if err != nil {
+		return nil, fmt.Errorf("read the project ID: %w", err)
+	}
+	gone, err := a.gone(ctx, project.Checkout, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := []Removed{}
+	for _, record := range gone {
+		shared, _, readErr := a.deps.Registry.Record(ctx, projectID)
+		if readErr != nil {
+			return out, fmt.Errorf("read the registry: %w", readErr)
+		}
+		shared.ID = projectID
+		data := &instanceData{u: &up{
+			app: a, project: project, env: env, instance: instanceOf(project.Config, shared, record),
+		}}
+		data.instance = data.u.instance
+		backup, backupErr := data.backUp(ctx, opts)
+		if backupErr != nil {
+			return out, fmt.Errorf("back up %s before removing: %w", record.Slug, backupErr)
+		}
+		if err = data.discard(ctx, opts); err != nil {
+			return out, err
+		}
+		out = append(out, Removed{Root: record.Root, Slug: record.Slug, Backup: backup})
+	}
+	return out, nil
+}
+
+// gone lists the records of worktrees that are not there anymore, including
+// those whose path another worktree has taken.
+func (a *App) gone(ctx context.Context, checkout Checkout, projectID string) ([]Record, error) {
+	trees, err := a.deps.Repository.Trees(ctx, checkout)
+	if err != nil {
+		return nil, fmt.Errorf("list the worktrees: %w", err)
+	}
+	// A worktree that was moved keeps its ID, and a locked one may be on a
+	// disk that is away.
+	present, locked, occupied := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, tree := range trees {
+		locked[tree.Root] = tree.Locked
+		if !exists(tree.Root) {
+			continue
+		}
+		found, findErr := a.deps.Repository.Find(ctx, tree.Root)
+		if findErr != nil {
+			return nil, fmt.Errorf("find %s: %w", tree.Root, findErr)
+		}
+		id, idErr := a.deps.Repository.InstanceID(ctx, found)
+		if idErr != nil {
+			return nil, fmt.Errorf("read the instance ID: %w", idErr)
+		}
+		present[id], occupied[tree.Root] = true, true
+	}
+	records, err := a.deps.Registry.Instances(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the registry: %w", err)
+	}
+	var out []Record
+	for _, listed := range records {
+		// The main checkout has no slug, and is never pruned.
+		if listed.Project != projectID || listed.Slug == "" || present[listed.ID] || locked[listed.Root] {
+			continue
+		}
+		if _, statErr := os.Lstat(listed.Root); !occupied[listed.Root] && !errors.Is(statErr, fs.ErrNotExist) {
+			continue
+		}
+		record, found, readErr := a.deps.Registry.Record(ctx, listed.ID)
+		if readErr != nil {
+			return nil, fmt.Errorf("read the registry: %w", readErr)
+		}
+		if found {
+			out = append(out, record)
+		}
+	}
+	return out, nil
+}
+
+// clean refuses a worktree with work that removing it would lose. What rig
+// copied there does not count.
+func (a *App) clean(ctx context.Context, checkout Checkout) error {
+	changed, untracked, err := a.deps.Repository.Changes(ctx, checkout)
+	if err != nil {
+		return fmt.Errorf("look for changes: %w", err)
+	}
+	project, err := a.Load(ctx, checkout.Root)
+	if err == nil {
+		untracked = slices.DeleteFunc(untracked, func(path string) bool {
+			return slices.ContainsFunc(project.Config.Worktree.Copy, func(copied string) bool {
+				return filepath.Clean(copied) == path
+			})
+		})
+	}
+	lost := slices.Concat(changed, untracked)
+	if len(lost) == 0 {
+		return nil
+	}
+	return &Error{
+		Code: CodeUsage,
+		Message: "the worktree has changes that are in no commit: " +
+			strings.Join(lost[:min(len(lost), _listedChanges)], ", "),
+		Next: "commit them, or remove it all the same with --force",
+	}
+}
+
+// instanceData is what an instance has outside its checkout.
+type instanceData struct {
+	u        *up
+	instance Instance
+}
+
+// errNoData says that a checkout was never set up.
+var errNoData = errors.New("the checkout has no data")
+
+// dataOf returns errNoData for a checkout without data of its own.
+func (a *App) dataOf(ctx context.Context, checkout Checkout) (*instanceData, error) {
+	id, err := a.deps.Repository.InstanceID(ctx, checkout)
+	if err != nil {
+		return nil, fmt.Errorf("read the instance ID: %w", err)
+	}
+	_, found, err := a.deps.Registry.Record(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the registry: %w", err)
+	}
+	if id == "" || !found {
+		return nil, errNoData
+	}
+	project, err := a.Load(ctx, checkout.Root)
+	if err != nil {
+		return nil, err
+	}
+	env, err := a.Environment(ctx, checkout.Root)
+	if err != nil {
+		return nil, err
+	}
+	instance, ok, err := a.instance(ctx, project)
+	// A copy has the IDs of a checkout whose data this is not.
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errNoData
+	}
+	return &instanceData{u: &up{app: a, project: project, instance: instance, env: env}, instance: instance}, nil
+}
+
+// keepers starts the servers that hold data of the instance.
+func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]server, error) {
+	d.u.opts = UpOptions{Supervision: opts.Supervision, Notify: opts.Notify}
+	var out []server
+	for _, s := range d.u.servers() {
+		if _, ok := s.driver.(DataKeeper); !ok {
+			continue
+		}
+		if err := d.u.startService(ctx, s); err != nil {
+			return nil, fmt.Errorf("start %s: %w", s.key.Name, err)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// backUp writes the development database to a file, and returns its path.
+func (d *instanceData) backUp(ctx context.Context, opts RemoveOptions) (string, error) {
+	a := d.u.app
+	dir := filepath.Join(a.deps.StateDir, "backups", d.instance.ProjectID, d.instance.Slug)
+	if err := os.MkdirAll(dir, _stateDirPerm); err != nil {
+		return "", fmt.Errorf("make the backup folder: %w", err)
+	}
+	file := filepath.Join(dir, time.Now().UTC().Format(_backupTime))
+	servers, err := d.keepers(ctx, opts)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range servers {
+		keeper, ok := s.driver.(DataKeeper)
+		if !ok {
+			continue
+		}
+		file += ".dump"
+		opts.Notify("Backing up " + d.instance.Database() + " ...")
+		if err = keeper.Backup(ctx, s.instance, d.instance, file); err != nil {
+			return "", err
+		}
+		return file, keepNewest(dir)
+	}
+	// Without a database server the data is a file of the checkout.
+	if a.deps.BackupSQLite == nil {
+		return "", nil
+	}
+	file += ".sqlite"
+	made, err := a.deps.BackupSQLite(d.instance.Root, file)
+	if err != nil || !made {
+		return "", err
+	}
+	return file, keepNewest(dir)
+}
+
+// keepNewest removes all but the newest backups; their names sort by time.
+func keepNewest(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("list the backups: %w", err)
+	}
+	for _, entry := range entries[:max(0, len(entries)-_backupsKept)] {
+		if err = os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			return fmt.Errorf("remove an old backup: %w", err)
+		}
+	}
+	return nil
+}
+
+// discard deletes the data and forgets the instance.
+func (d *instanceData) discard(ctx context.Context, opts RemoveOptions) error {
+	// The main checkout's databases are never dropped.
+	if d.instance.Slug == "" {
+		return errors.New("only a worktree's data is removed")
+	}
+	a := d.u.app
+	servers, err := d.keepers(ctx, opts)
+	if err != nil {
+		return err
+	}
+	for _, s := range servers {
+		keeper, ok := s.driver.(DataKeeper)
+		if !ok {
+			continue
+		}
+		if err = keeper.Drop(ctx, s.instance, d.instance); err != nil {
+			return fmt.Errorf("drop the data of %s: %w", d.instance.Slug, err)
+		}
+	}
+	if err = opts.Supervision.Stop(ctx, d.instance.ID); err != nil {
+		return fmt.Errorf("stop the processes: %w", err)
+	}
+	for _, kind := range []string{"instances", "logs"} {
+		if err = os.RemoveAll(filepath.Join(a.deps.StateDir, kind, d.instance.ID)); err != nil {
+			return fmt.Errorf("remove the %s of %s: %w", kind, d.instance.Slug, err)
+		}
+	}
+	if err = a.deps.Registry.Delete(ctx, d.instance.ID); err != nil {
+		return fmt.Errorf("forget the instance: %w", err)
+	}
+	return a.stopServers(ctx, opts.Supervision, d.instance.ProjectID, d.instance.ID)
+}

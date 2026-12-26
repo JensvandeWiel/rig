@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ type Tree struct {
 	Root string
 	// Branch is empty for a detached HEAD.
 	Branch string
+	// Locked keeps git, and rig, from pruning it: its disk may be away.
+	Locked bool
 }
 
 // Listed is a working tree of the project.
@@ -163,6 +166,10 @@ func copyFile(from, to, name string) error {
 	data, err := readProject(from, name)
 	if err != nil || data == nil {
 		return err
+	}
+	// What rig wrote there is the other checkout's database and keys.
+	if bytes.Contains(data, []byte(_blockBegin)) {
+		data = []byte(emptyEnvBlock(string(data)))
 	}
 	if _, err = os.Lstat(filepath.Join(to, name)); !errors.Is(err, fs.ErrNotExist) {
 		return err

@@ -60,6 +60,28 @@ func RestoreEnvFile(content string) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
+// emptyEnvBlock removes the variables of the block and keeps its markers, so
+// that what was agreed to stays commented out until the block is written again.
+func emptyEnvBlock(content string) string {
+	lines := splitLines(content)
+	out := make([]string, 0, len(lines))
+	inside := false
+	for _, line := range lines {
+		switch strings.TrimSuffix(line, "\r") {
+		case _blockBegin:
+			inside = true
+		case _blockEnd:
+			inside = false
+		default:
+			if inside {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
 // appendRestored adds lines, with those that rig commented out brought back.
 func appendRestored(out, lines []string) []string {
 	for _, line := range lines {

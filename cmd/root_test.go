@@ -101,7 +101,10 @@ func (d *fakeDaemon) Logs(
 }
 
 // fakeDriver stands for a PostgreSQL server.
-type fakeDriver struct{}
+type fakeDriver struct {
+	// dropped collects the databases that were dropped.
+	dropped *[]string
+}
 
 func (fakeDriver) Kind() core.ServiceKind             { return core.ServicePostgres }
 func (fakeDriver) CheckSettings(map[string]any) error { return nil }
@@ -112,12 +115,24 @@ func (fakeDriver) Prepare(context.Context, core.ServiceInstance, core.Instance) 
 
 func (fakeDriver) Provision(context.Context, core.ServiceInstance, core.Instance) error { return nil }
 
+func (d fakeDriver) Backup(_ context.Context, _ core.ServiceInstance, instance core.Instance, file string) error {
+	return os.WriteFile(file, []byte(instance.Database()), 0o600)
+}
+
+func (d fakeDriver) Drop(_ context.Context, _ core.ServiceInstance, instance core.Instance) error {
+	if d.dropped != nil {
+		*d.dropped = append(*d.dropped, instance.Database())
+	}
+	return nil
+}
+
 type session struct {
 	daemon  *fakeDaemon
 	options cmd.Options
 	runner  *fakeRunner
 	stdout  bytes.Buffer
 	stderr  bytes.Buffer
+	dropped []string
 }
 
 // newSession sets up a Laravel project, with only Nix and the command faked.
@@ -148,11 +163,12 @@ func newSession(t *testing.T) *session {
 			Provider:   fakeProvider{},
 			Frameworks: []core.Framework{framework.Laravel{}},
 			Runtimes:   []core.Runtime{lang.PHP{}, lang.JavaScript{}},
-			Services:   []core.ServiceDriver{fakeDriver{}},
+			Services:   []core.ServiceDriver{fakeDriver{dropped: &s.dropped}},
 			Version:    cmd.Version,
 			StateDir:   filepath.Join(dir, "state"),
 
 			CreateSQLite: service.CreateSQLite,
+			BackupSQLite: service.BackupSQLite,
 			PortFree:     func(int) bool { return true },
 			Listening:    func(int) bool { return true },
 		}),

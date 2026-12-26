@@ -35,7 +35,7 @@ func committed(t *testing.T) *session {
 func TestWorktrees(t *testing.T) {
 	t.Parallel()
 	s := committed(t)
-	s.write(t, ".env", "APP_KEY=set\nSECRET=1\n")
+	s.write(t, ".env", "APP_KEY=set\nSECRET=1\n# rig:begin\nDB_PASSWORD=\"of-main\"\n# rig:end\n")
 	main := s.options.Dir
 	s.up(t)
 
@@ -53,6 +53,10 @@ func TestWorktrees(t *testing.T) {
 	data, err := os.ReadFile(copied)
 	if err != nil || !strings.Contains(string(data), "SECRET=1") {
 		t.Fatalf(".env was not copied: %q %v", data, err)
+	}
+	// The other checkout's keys are not.
+	if strings.Contains(string(data), "of-main") {
+		t.Errorf("copied %q", data)
 	}
 	if info, statErr := os.Stat(copied); statErr != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the copied .env can be read by others: %v", statErr)

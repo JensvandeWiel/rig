@@ -15,6 +15,7 @@ func TestConfigureReadsDotenvAsLaravelDoes(t *testing.T) {
 	for _, env := range []string{
 		"DB_CONNECTION=pgsql # local", "export DB_CONNECTION=pgsql", `"DB_CONNECTION"=pgsql`,
 		`DB_CONNECTION="pgsql" # local`, "DB_CONNECTION='pgsql'",
+		"DB_CONNECTION=pgsql#local", "DB_CONNECTION=pgsql\t# local", "export\tDB_CONNECTION=pgsql",
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env+"\n"), 0o600); err != nil {

@@ -35,6 +35,8 @@ func (r *Repository) Trees(ctx context.Context, checkout core.Checkout) ([]core.
 		switch {
 		case key == _worktree:
 			trees = append(trees, core.Tree{Root: value})
+		case key == "locked" && len(trees) > 0:
+			trees[len(trees)-1].Locked = true
 		case key == "branch" && len(trees) > 0:
 			trees[len(trees)-1].Branch = strings.TrimPrefix(value, "refs/heads/")
 		}
@@ -61,6 +63,44 @@ func (r *Repository) AddTree(ctx context.Context, checkout core.Checkout, path, 
 	}
 	if _, err = r.runner.Output(ctx, checkout.Root, _git, args...); err != nil {
 		return fmt.Errorf("add a worktree: %w", err)
+	}
+	return nil
+}
+
+// Changes implements [core.Repository]: the changed files, then the unknown.
+func (r *Repository) Changes(ctx context.Context, checkout core.Checkout) ([]string, []string, error) {
+	out, err := r.runner.Output(ctx, checkout.Root, _git, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the state of %s: %w", checkout.Root, err)
+	}
+	// Each entry is two letters, a space and a path. A rename is followed by
+	// the path it had.
+	const prefix = len("XY ")
+	fields := strings.Split(string(out), "\x00")
+	var changed, untracked []string
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		if len(field) <= prefix {
+			continue
+		}
+		state, path := field[:2], field[prefix:]
+		if state == "??" {
+			untracked = append(untracked, path)
+			continue
+		}
+		changed = append(changed, path)
+		if strings.ContainsAny(state, "RC") {
+			i++
+		}
+	}
+	return changed, untracked, nil
+}
+
+// RemoveTree implements [core.Repository].
+func (r *Repository) RemoveTree(ctx context.Context, checkout core.Checkout, path string) error {
+	_, err := r.runner.Output(ctx, checkout.Root, _git, _worktree, "remove", "--force", "--", path)
+	if err != nil {
+		return fmt.Errorf("remove the worktree: %w", err)
 	}
 	return nil
 }

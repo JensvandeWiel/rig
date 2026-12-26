@@ -142,6 +142,30 @@ func save(ctx context.Context, tx *sql.Tx, record core.Record) error {
 	return nil
 }
 
+// Delete forgets records, with their ports and secrets.
+func (r *Registry) Delete(ctx context.Context, ids ...string) error {
+	return r.write(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin: %w", err)
+		}
+		// After a commit this does nothing.
+		defer func() { _ = tx.Rollback() }()
+		for _, id := range ids {
+			for _, query := range []string{
+				"DELETE FROM records WHERE id = ?",
+				"DELETE FROM ports WHERE owner = ?",
+				"DELETE FROM secrets WHERE owner = ?",
+			} {
+				if _, err = tx.ExecContext(ctx, query, id); err != nil {
+					return fmt.Errorf("delete %s: %w", id, err)
+				}
+			}
+		}
+		return tx.Commit()
+	})
+}
+
 // each calls scan for every row of a query.
 func each(ctx context.Context, db *sql.DB, scan func(*sql.Rows) error, query string, args ...any) error {
 	rows, err := db.QueryContext(ctx, query, args...)

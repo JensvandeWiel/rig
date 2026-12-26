@@ -224,7 +224,7 @@ func (a *App) records(ctx context.Context, p *Project, projectID, instanceID str
 
 	// Fixed from here on, whatever branch the worktree has later.
 	if p.Checkout.Linked() && instance.Slug == "" {
-		slug, err := a.slugFor(ctx, p, projectID)
+		slug, err := a.slugFor(ctx, p, projectID, instance.ID)
 		if err != nil {
 			return out, err
 		}

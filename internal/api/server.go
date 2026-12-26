@@ -196,6 +196,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST "+_pathApprovals, s.handle(s.approve))
 	mux.HandleFunc("POST "+_pathEnvrc, s.handle(s.recordEnvrc))
 	mux.HandleFunc("POST "+_pathRecords, s.handle(s.save))
+	mux.HandleFunc("POST "+_pathForget, s.handle(s.forget))
 	mux.HandleFunc("POST "+_pathStart, s.handle(s.start))
 	mux.HandleFunc("POST "+_pathFollow, s.handle(s.follow))
 	mux.HandleFunc("POST "+_pathStop, s.handle(s.stopInstance))
@@ -278,6 +279,14 @@ func (s *server) save(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return struct{}{}, s.opts.Registry.Save(r.Context(), records...)
+}
+
+func (s *server) forget(r *http.Request) (any, error) {
+	ids, err := body[[]string](r)
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, s.opts.Registry.Delete(r.Context(), ids...)
 }
 
 // processes lists those of one instance, or all.

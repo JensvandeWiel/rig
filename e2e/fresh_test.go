@@ -67,7 +67,11 @@ func checkWorktree(t *testing.T, m *machine, mainWeb int) {
 	t.Helper()
 	m.run(t, "wt", "add", "feature/billing")
 	other := &machine{rig: m.rig, root: filepath.Join(filepath.Dir(m.root), "shop-billing"), environ: m.environ}
-	t.Cleanup(func() { other.run(t, "down") })
+	t.Cleanup(func() {
+		if _, err := os.Stat(other.root); err == nil {
+			other.run(t, "down")
+		}
+	})
 	var trees []core.Listed
 	if err := json.Unmarshal([]byte(m.run(t, "wt", "ls", "--json")), &trees); err != nil {
 		t.Fatal(err)
@@ -90,6 +94,47 @@ func checkWorktree(t *testing.T, m *machine, mainWeb int) {
 	other.run(t, "down")
 	if got := m.tinker(t, _listUsers); got != _allUsers {
 		t.Errorf("after `down` in the worktree, main has %q", got)
+	}
+	checkRemoval(t, m, other.root)
+}
+
+// Removing a worktree takes its databases, after a backup, and nothing else.
+func checkRemoval(t *testing.T, m *machine, root string) {
+	t.Helper()
+	const databases = `echo implode(",", array_column(\Illuminate\Support\Facades\DB::select(` +
+		`"SELECT datname FROM pg_database WHERE datname LIKE 'shop%' ORDER BY 1"), "datname"));`
+	if got := m.tinker(t, databases); got != "shop,shop__billing,shop__billing__test,shop__test" {
+		t.Fatalf("databases %q", got)
+	}
+	var removed core.Removed
+	if err := json.Unmarshal([]byte(m.run(t, "wt", "rm", "billing", "--json")), &removed); err != nil {
+		t.Fatal(err)
+	}
+	listed := m.run(t, "exec", "pg_restore", "--list", removed.Backup)
+	if !strings.Contains(listed, "TABLE DATA public users") {
+		t.Errorf("the backup %s has no users:\n%s", removed.Backup, listed)
+	}
+	if got := m.tinker(t, databases); got != "shop,shop__test" {
+		t.Errorf("databases %q", got)
+	}
+	if _, err := os.Stat(root); err == nil {
+		t.Error("the worktree is still there")
+	}
+	// One that is removed behind rig's back.
+	m.run(t, "wt", "add", "feature/billing")
+	// What still runs there would write while the folder is deleted.
+	other := *m
+	other.root = root
+	other.run(t, "down")
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	m.run(t, "wt", "prune")
+	if got := m.tinker(t, databases); got != "shop,shop__test" {
+		t.Errorf("after prune, databases %q", got)
+	}
+	if got := m.tinker(t, _listUsers); got != _allUsers {
+		t.Errorf("after removing, main has %q", got)
 	}
 }
 

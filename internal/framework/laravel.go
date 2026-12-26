@@ -237,7 +237,11 @@ func dotenv(dir string) (map[string]string, error) {
 	for scanner.Scan() {
 		key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
 		if ok && !strings.HasPrefix(key, "#") {
-			key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
+			key = strings.TrimSpace(key)
+			// "export" and any blank before the name.
+			if rest, exported := strings.CutPrefix(key, "export"); exported && strings.TrimLeft(rest, " \t") != rest {
+				key = strings.TrimLeft(rest, " \t")
+			}
 			values[strings.Trim(key, `"'`)] = dotenvValue(strings.TrimSpace(value))
 		}
 	}
@@ -254,10 +258,7 @@ func dotenvValue(value string) string {
 		quoted, _, _ := strings.Cut(value[1:], value[:1])
 		return quoted
 	}
-	if strings.HasPrefix(value, "#") {
-		return ""
-	}
-	value, _, _ = strings.Cut(value, " #")
+	value, _, _ = strings.Cut(value, "#")
 	return strings.TrimSpace(value)
 }
 

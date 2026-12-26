@@ -144,6 +144,11 @@ type Repository interface {
 	// AddTree makes a working tree at path for branch, which is made from HEAD
 	// when neither this repository nor a remote has it.
 	AddTree(ctx context.Context, checkout Checkout, path, branch string) error
+	// Changes lists the files of the checkout that differ from its commit, and
+	// those git does not know and does not ignore.
+	Changes(ctx context.Context, checkout Checkout) ([]string, []string, error)
+	// RemoveTree removes the working tree at path, with whatever is in it.
+	RemoveTree(ctx context.Context, checkout Checkout, path string) error
 }
 
 // Approval is configuration a human accepted.
@@ -174,6 +179,8 @@ type Registry interface {
 	// Save stores all records or none. A port or a project name that another
 	// record has is an error.
 	Save(ctx context.Context, records ...Record) error
+	// Delete forgets projects or instances, with their ports and secrets.
+	Delete(ctx context.Context, ids ...string) error
 }
 
 // Codec reads and writes rig.toml and rig.lock.

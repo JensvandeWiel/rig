@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -32,6 +33,8 @@ const (
 // Runner runs a command and returns what it prints.
 type Runner interface {
 	Output(ctx context.Context, dir, name string, args ...string) ([]byte, error)
+	// Run runs a command with an environment of its own.
+	Run(ctx context.Context, dir string, args, env []string, stdout, stderr io.Writer) error
 }
 
 // binary finds a tool of the toolchain. The machine's own never counts.

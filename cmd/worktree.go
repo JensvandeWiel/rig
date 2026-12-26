@@ -25,7 +25,8 @@ const _hook = `rig() {
 
 func (c *cli) worktreeCommand() *cobra.Command {
 	command := &cobra.Command{Use: "wt", Short: "Work on branches side by side, each with its own data"}
-	command.AddCommand(c.worktreeAddCommand(), c.worktreeListCommand(), c.worktreeCdCommand())
+	command.AddCommand(c.worktreeAddCommand(), c.worktreeListCommand(), c.worktreeCdCommand(),
+		c.worktreeRemoveCommand(), c.worktreePruneCommand())
 	return command
 }
 
@@ -97,6 +98,62 @@ func (c *cli) worktreeCdCommand() *cobra.Command {
 			return c.print(tree, tree.Root+"\n")
 		},
 	}
+}
+
+// removeOptions is what `rm` and `prune` work with.
+func (c *cli) removeOptions(force bool) core.RemoveOptions {
+	return core.RemoveOptions{
+		Supervision: c.opts.Daemon,
+		Notify:      func(message string) { fmt.Fprintln(c.opts.Stderr, message) },
+		Force:       force,
+	}
+}
+
+func (c *cli) worktreeRemoveCommand() *cobra.Command {
+	var force bool
+	command := &cobra.Command{
+		Use:   "rm name",
+		Short: "Remove a worktree and its data, after a backup; the branch stays",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			removed, err := c.opts.App.RemoveWorktree(cmd.Context(), c.opts.Dir, args[0], c.removeOptions(force))
+			if err != nil {
+				return err
+			}
+			return c.print(removed, describeRemoved([]core.Removed{removed}))
+		},
+	}
+	command.Flags().BoolVar(&force, "force", false, "remove it although it has changes that are in no commit")
+	return command
+}
+
+func (c *cli) worktreePruneCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "prune",
+		Short: "Remove the data of worktrees whose folder is gone, after a backup",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			removed, err := c.opts.App.Prune(cmd.Context(), c.opts.Dir, c.removeOptions(false))
+			if err != nil {
+				return err
+			}
+			return c.print(removed, describeRemoved(removed))
+		},
+	}
+}
+
+func describeRemoved(removed []core.Removed) string {
+	if len(removed) == 0 {
+		return "Nothing to remove.\n"
+	}
+	var text strings.Builder
+	for _, one := range removed {
+		text.WriteString("Removed " + one.Root + "\n")
+		if one.Backup != "" {
+			text.WriteString("Its database is in " + one.Backup + "\n")
+		}
+	}
+	return text.String()
 }
 
 func (c *cli) hookCommand() *cobra.Command {

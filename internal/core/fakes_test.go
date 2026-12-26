@@ -96,6 +96,12 @@ func (r *fakeRepository) AddTree(_ context.Context, _ core.Checkout, path, _ str
 	return os.MkdirAll(path, 0o700)
 }
 
+func (r *fakeRepository) Changes(context.Context, core.Checkout) ([]string, []string, error) {
+	return nil, nil, nil
+}
+
+func (r *fakeRepository) RemoveTree(context.Context, core.Checkout, string) error { return nil }
+
 type fakeRegistry struct {
 	records   map[string]core.Record
 	approvals []core.Approval
@@ -134,6 +140,13 @@ func (r *fakeRegistry) RecordEnvrc(_ context.Context, _, hash string) error {
 func (r *fakeRegistry) Record(_ context.Context, id string) (core.Record, bool, error) {
 	record, ok := r.records[id]
 	return record, ok, nil
+}
+
+func (r *fakeRegistry) Delete(_ context.Context, ids ...string) error {
+	for _, id := range ids {
+		delete(r.records, id)
+	}
+	return nil
 }
 
 func (r *fakeRegistry) Instances(context.Context) ([]core.Record, error) {

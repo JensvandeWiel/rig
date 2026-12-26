@@ -24,6 +24,15 @@ type ServiceDriver interface {
 	Provision(ctx context.Context, server ServiceInstance, instance Instance) error
 }
 
+// DataKeeper is a driver of a service that keeps data of an instance beyond
+// what lies in the instance's own directory.
+type DataKeeper interface {
+	// Backup writes the instance's development data into a new file.
+	Backup(ctx context.Context, server ServiceInstance, instance Instance, file string) error
+	// Drop deletes all of the instance's data, test data included.
+	Drop(ctx context.Context, server ServiceInstance, instance Instance) error
+}
+
 // checkServices lets each driver look at the settings of its service.
 func (a *App) checkServices(cfg Config) error {
 	for _, driver := range a.deps.Services {

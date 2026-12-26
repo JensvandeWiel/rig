@@ -227,7 +227,14 @@ func phpSeries(constraint string) string {
 		if from == "" {
 			continue
 		}
-		if allows(strings.TrimSpace(alternative), from, _defaultPHP) {
+		alternative = strings.TrimSpace(alternative)
+		// An upper bound alone: the newest series below it, at most the default.
+		if strings.HasPrefix(alternative, "<") {
+			from = newestBelow(alternative)
+			if minorOf(from) >= minorOf(_defaultPHP) {
+				return _defaultPHP
+			}
+		} else if allows(alternative, from, _defaultPHP) {
 			return _defaultPHP
 		}
 		if lowest == "" || minorOf(from) < minorOf(lowest) {
@@ -238,6 +245,24 @@ func phpSeries(constraint string) string {
 		return _defaultPHP
 	}
 	return lowest
+}
+
+// newestBelow returns the newest series that "<8.4" or "<=8.3" allows.
+func newestBelow(alternative string) string {
+	bound := firstVersion(alternative, _seriesParts+1)
+	series := firstVersion(alternative, _seriesParts)
+	// "<=8.3" includes 8.3, and "<8.3.5" some releases of it.
+	if strings.HasPrefix(alternative, "<=") || !strings.HasSuffix(bound, ".0") {
+		return series
+	}
+	major, minor, _ := strings.Cut(series, ".")
+	a, _ := strconv.Atoi(major)
+	b, _ := strconv.Atoi(minor)
+	if b == 0 {
+		// 7.4 is the last series of PHP 7.
+		return strconv.Itoa(a-1) + ".4"
+	}
+	return major + "." + strconv.Itoa(b-1)
 }
 
 // allows reports whether an alternative that starts at from can be met by

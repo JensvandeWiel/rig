@@ -59,27 +59,28 @@ func slugify(name string) string {
 }
 
 // slugFor picks the slug of the worktree p is in.
-func (a *App) slugFor(ctx context.Context, p *Project, projectID string) (string, error) {
+func (a *App) slugFor(ctx context.Context, p *Project, projectID, instanceID string) (string, error) {
 	branch, err := a.deps.Repository.Branch(ctx, p.Checkout)
 	if err != nil {
 		return "", fmt.Errorf("read the branch: %w", err)
 	}
-	taken, err := a.slugs(ctx, projectID, p.Checkout.Root)
+	taken, err := a.slugs(ctx, projectID, instanceID)
 	if err != nil {
 		return "", err
 	}
 	return Slug(branch, p.Checkout.Root, taken), nil
 }
 
-// slugs lists those of the project's other worktrees.
-func (a *App) slugs(ctx context.Context, projectID, root string) ([]string, error) {
+// slugs lists those of the project's other worktrees. A record of one that was
+// at the same path counts: it still has its databases.
+func (a *App) slugs(ctx context.Context, projectID, instanceID string) ([]string, error) {
 	records, err := a.deps.Registry.Instances(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the registry: %w", err)
 	}
 	var taken []string
 	for _, record := range records {
-		if record.Project == projectID && record.Root != root {
+		if record.Project == projectID && record.ID != instanceID {
 			taken = append(taken, record.Slug)
 		}
 	}

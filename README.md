@@ -27,6 +27,8 @@ rig php xdebug on   # or off, for this checkout only
 rig wt add feature/billing   # a worktree with its own database, set up
 rig wt ls           # the worktrees and their ports
 rig wt cd billing   # needs: eval "$(rig hook zsh)"
+rig wt rm billing   # remove it and its data, after a backup
+rig wt prune        # clean up after worktrees removed some other way
 ```
 
 `rig up` also installs dependencies from the lock files, creates `.env` and
@@ -39,7 +41,14 @@ repeats only the steps whose input changed.
 
 `rig wt add` puts the worktree next to the main checkout, with the files of
 `worktree.copy` from there. It has its own databases, Valkey and ports, and runs
-beside the others. Removing one with its data (`wt rm`) is not built yet.
+beside the others.
+
+`rig wt rm` backs up the development database, drops the worktree's databases and
+removes its folder; the branch stays. It refuses a worktree with changes that are
+in no commit, unless you give `--force`. `rig wt prune` does the same for the
+data of worktrees whose folder is already gone. The five newest backups of each
+worktree are kept in `backups/` in the state directory of `rig`
+(`~/.local/state/rig`).
 
 Xdebug is in every toolchain and off. `rig php xdebug on` writes it to
 `rig.local.toml`, which git ignores, and restarts the processes of the checkout.

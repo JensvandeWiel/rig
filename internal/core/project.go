@@ -37,6 +37,8 @@ type Deps struct {
 	StateDir string
 	// CreateSQLite creates the database file of a project without a database
 	// service.
+	// BackupSQLite copies the database file of a checkout; false without one.
+	BackupSQLite func(root, file string) (bool, error)
 	CreateSQLite func(root string) (bool, error)
 	// PortFree reports whether a port can be listened on. Nil tries it.
 	PortFree func(port int) bool
