@@ -108,3 +108,37 @@ func TestHook(t *testing.T) {
 	}
 	s.expect(t, 2, "", "hook", "fish")
 }
+
+// The worktrees of a project share a database server, so the main checkout
+// decides its settings.
+func TestWorktreeWithOtherDatabaseSettings(t *testing.T) {
+	t.Parallel()
+	s := committed(t)
+	main := s.options.Dir
+	s.up(t)
+	s.expect(t, 0, "", "wt", "add", "one")
+	s.options.Dir = filepath.Join(filepath.Dir(main), "shop-one")
+	toml := filepath.Join(s.options.Dir, "rig.toml")
+	data, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write(t, "rig.toml", string(data)+"\n[services.postgres.settings]\nmax_connections = 5\n")
+	s.expect(t, 0, "", "lock")
+	s.options.Interactive = func() bool { return true }
+	s.expect(t, 0, "y\n", "approve")
+
+	for _, args := range [][]string{{"up"}, {"db", "reset"}, {"db", "snapshot"}} {
+		s.daemon.stopped = nil
+		s.expect(t, 2, "", args...)
+		if !strings.Contains(s.stderr.String(), "other settings than in the main checkout") {
+			t.Errorf("%v said %q", args, &s.stderr)
+		}
+		if len(s.daemon.stopped) != 0 {
+			t.Errorf("%v stopped %v", args, s.daemon.stopped)
+		}
+	}
+	// It can still be removed.
+	s.options.Dir = main
+	s.expect(t, 0, "", "wt", "rm", "one", "--force")
+}

@@ -312,9 +312,10 @@ them. `[php.ini]` and `[services.<name>.settings]` hold plain key and value pair
   `CREATE EXTENSION` as superuser in `template1`, so every new database has them, including Laravel's parallel
   test databases, and also in existing databases when the list grows. Removing one never drops it. Extensions that
   need `shared_preload_libraries` are set up by `rig`, not by the user.
-- **Server scope:** database settings and extensions apply to a whole server. A worktree whose major, extensions
-  or settings differ from the main checkout gets its own server, starting empty. Changing the main checkout's
-  settings restarts its server after saying so.
+- **Server scope:** database settings and extensions apply to a whole server, and the main checkout decides them.
+  In a worktree whose extensions or settings differ from the main checkout's `rig.toml`, `up` and the `db` commands
+  that change data fail with a message that says so. Another major version may differ: it gets its own server.
+  Changing the main checkout's settings restarts its server after saying so.
 - **Protected keys** are an error: ports, listen addresses, sockets, data and log paths, authentication, TLS and CA
   paths, the PHP guard, `open_basedir`, and anything that loads code or runs a command (`extension`,
   `zend_extension`, `auto_prepend_file`, `shared_preload_libraries`, `archive_command`, Valkey `loadmodule`).

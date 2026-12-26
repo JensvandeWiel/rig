@@ -83,6 +83,9 @@ func (a *App) openDatabase(ctx context.Context, dir string, opts UpOptions) (*da
 // database server up, and leaves both as they were.
 func (a *App) whileStopped(ctx context.Context, d *database, change func() error) (err error) {
 	u := d.data.u
+	if err = a.sharedDatabase(ctx, u.project); err != nil {
+		return err
+	}
 	supervision := u.opts.Supervision
 	running, err := supervision.Processes(ctx, u.instance.ID)
 	if err != nil {

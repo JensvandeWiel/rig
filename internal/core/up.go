@@ -148,7 +148,7 @@ func (a *App) Up(ctx context.Context, dir string, opts UpOptions) (Running, erro
 }
 
 func (u *up) run(ctx context.Context, dir string) error {
-	if err := u.check(); err != nil {
+	if err := u.check(ctx); err != nil {
 		return err
 	}
 	var err error
@@ -246,14 +246,14 @@ func (a *App) isService(name string) bool {
 }
 
 // check refuses what `up` cannot do yet, before it changes anything.
-func (u *up) check() error {
+func (u *up) check(ctx context.Context) error {
 	if _, ok := u.project.Config.Services[ServiceMySQL]; ok {
 		return ConfigErrorf("services.mysql is not supported yet")
 	}
 	if _, ok := u.project.Config.Services[ServiceMailpit]; ok {
 		u.opts.Notify("Mailpit is not supported yet: mail is not caught.")
 	}
-	return nil
+	return u.app.sharedDatabase(ctx, u.project)
 }
 
 // stop ends what runs for this checkout, so that everything starts with the

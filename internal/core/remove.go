@@ -268,6 +268,9 @@ func (d *instanceData) keepers(ctx context.Context, opts RemoveOptions) ([]serve
 		if _, ok := s.driver.(DataKeeper); !ok {
 			continue
 		}
+		// A worktree may differ from the main checkout, whose server this is, and
+		// a backup needs neither.
+		s.instance.Service.Extensions, s.instance.Service.Settings = nil, nil
 		if err := d.u.startService(ctx, s); err != nil {
 			return nil, fmt.Errorf("start %s: %w", s.key.Name, err)
 		}
