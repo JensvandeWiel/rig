@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -17,6 +18,10 @@ import (
 )
 
 const (
+	// _startedSuffix names the note beside the directory of a shared server.
+	_startedSuffix = ".started"
+	_startedPerm   = 0o600
+
 	_serviceTimeout = 60 * time.Second
 	_listenTimeout  = 60 * time.Second
 	_listenPoll     = 100 * time.Millisecond
@@ -376,17 +381,18 @@ func (u *up) servers() []server {
 			continue
 		}
 		owner, name, dir := u.instance.ID, driver.Kind().String(), "instances"
-		folder, own := name, false
+		folder, own, shared := name, false, false
 		if kind, isDatabase := databaseServer(cfg); isDatabase && kind == driver.Kind() {
 			folder, own = serverPortName(kind, service.Version), u.instance.OwnDatabase
 			// One server for each project and major version.
-			if !own {
+			if shared = !own; shared {
 				owner, name, dir = u.instance.ProjectID, folder, "projects"
 			}
 		}
 		out = append(out, server{
 			driver: driver,
 			own:    own,
+			shared: shared,
 			of:     u.instance,
 			key:    ProcessKey{Instance: owner, Name: name},
 			port:   u.instance.Ports[driver.Kind().String()],
@@ -404,6 +410,8 @@ type server struct {
 	driver ServiceDriver
 	// own says that it is a database server of one instance.
 	own bool
+	// shared says that it is the database server of the whole project.
+	shared bool
 	// of is the instance as this server sees it.
 	of       Instance
 	key      ProcessKey
@@ -465,7 +473,8 @@ func (u *up) launch(ctx context.Context, s server) error {
 	if err != nil {
 		return err
 	}
-	if !runs(running, s.key) && !u.app.portFree(ctx, s.port) {
+	alive := runs(running, s.key)
+	if !alive && !u.app.portFree(ctx, s.port) {
 		return portTaken(s.port)
 	}
 	spec, err := s.driver.Prepare(ctx, s.instance, s.of)
@@ -473,7 +482,43 @@ func (u *up) launch(ctx context.Context, s server) error {
 		return err
 	}
 	spec.Key = s.key
+	if s.shared {
+		if err = u.renew(ctx, s, spec, alive); err != nil {
+			return err
+		}
+	}
 	return u.opts.Supervision.Start(ctx, spec)
+}
+
+// renew notes what a shared server is started with. The main checkout decides
+// how it runs, and stops one that others kept running with something else.
+func (u *up) renew(ctx context.Context, s server, spec ProcessSpec, alive bool) error {
+	// Not the whole toolchain: another Node is no reason to restart.
+	// Not the whole toolchain: another Node is no reason to restart. Maps print
+	// with their keys in order.
+	data := fmt.Appendf(nil, "%q\n%v\n", spec.Args, s.instance.Service)
+	file := s.instance.Dir + _startedSuffix
+	if alive {
+		if u.instance.Slug != "" {
+			return nil
+		}
+		old, readErr := os.ReadFile(file)
+		// Without a note there is nothing to compare with.
+		if errors.Is(readErr, fs.ErrNotExist) || bytes.Equal(old, data) {
+			return nil
+		}
+		if readErr != nil {
+			return fmt.Errorf("read what %s runs with: %w", s.key.Name, readErr)
+		}
+		u.opts.Notify("Restarting " + s.key.Name + ": it changed. Other checkouts lose their connections to it.")
+		if err := u.opts.Supervision.StopProcess(ctx, s.key); err != nil {
+			return fmt.Errorf("stop %s: %w", s.key.Name, err)
+		}
+	}
+	if err := os.WriteFile(file, data, _startedPerm); err != nil {
+		return fmt.Errorf("note what %s runs with: %w", s.key.Name, err)
+	}
+	return nil
 }
 
 func runs(running []ProcessStatus, key ProcessKey) bool {

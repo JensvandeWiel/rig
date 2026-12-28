@@ -437,6 +437,26 @@ func crashStack(path string) (string, error) {
 	return out.String(), nil
 }
 
+// change replaces old in a file of the checkout, or appends without one.
+func change(t *testing.T, root, name, old, replacement string) {
+	t.Helper()
+	path := filepath.Join(root, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data) + replacement
+	if old != "" {
+		if !strings.Contains(string(data), old) {
+			t.Fatalf("%s has no %q:\n%s", name, old, data)
+		}
+		content = strings.Replace(string(data), old, replacement, 1)
+	}
+	if err = os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // binary is rig as a user has it: RIG_BIN, or built from this repository.
 func binary(t *testing.T, dir string) string {
 	t.Helper()
@@ -582,5 +602,26 @@ func TestAFreshCloneRunsAndTestsLeaveItsData(t *testing.T) {
 	m.run(t, "up")
 	if got := m.tinker(t, _listUsers); got != _allUsers {
 		t.Errorf("after another up, development users %q", got)
+	}
+	checkRestart(t, m, filepath.Join(state, "rig"), filepath.Join(cache, "rig"))
+}
+
+// The main checkout's new settings restart the server it shares, also while a
+// worktree keeps that one running.
+func checkRestart(t *testing.T, m *machine, state, cache string) {
+	t.Helper()
+	m.run(t, "wt", "add", "beside")
+	other := *m
+	other.root = filepath.Join(filepath.Dir(m.root), "shop-beside")
+	t.Cleanup(func() { other.run(t, "down") })
+	change(t, m.root, "rig.toml", "", "\n[services.postgres.settings]\nmax_connections = 43\n")
+	m.run(t, "lock")
+	approve(t, m.root, state, cache)
+	if output := m.run(t, "up"); strings.Contains(output, "--seed") {
+		t.Errorf("seeded again:\n%s", output)
+	}
+	got := m.run(t, "db", "shell", "--", "-tAc", "show max_connections")
+	if strings.TrimSpace(got) != "43" {
+		t.Errorf("max_connections %q", got)
 	}
 }

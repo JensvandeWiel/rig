@@ -29,26 +29,6 @@ const (
 		`->broadcast(["rig"], "ping", []); echo "sent";`
 )
 
-// change replaces old in a file of the checkout, or appends without one.
-func change(t *testing.T, root, name, old, replacement string) {
-	t.Helper()
-	path := filepath.Join(root, name)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := string(data) + replacement
-	if old != "" {
-		if !strings.Contains(string(data), old) {
-			t.Fatalf("%s has no %q:\n%s", name, old, data)
-		}
-		content = strings.Replace(string(data), old, replacement, 1)
-	}
-	if err = os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // listensOnLoopbackOnly asks the machine where the port is listened on. A
 // request from outside is not enough: a firewall can hide the problem.
 func listensOnLoopbackOnly(t *testing.T, port int) {

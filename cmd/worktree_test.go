@@ -251,3 +251,36 @@ func TestPruneFromAWorktreeWithAnotherVersion(t *testing.T) {
 		t.Errorf("pruned %q, dropped %v", got, s.dropped)
 	}
 }
+
+// The server the project shares runs as the main checkout says, also while a
+// worktree keeps it running.
+func TestMainCheckoutRestartsTheSharedServer(t *testing.T) {
+	t.Parallel()
+	s := committed(t)
+	main := s.options.Dir
+	s.up(t)
+	s.expect(t, 0, "", "wt", "add", "one")
+	restarted := func() bool {
+		s.daemon.stopped = nil
+		s.up(t)
+		return slices.Contains(s.daemon.stopped, "postgres-18")
+	}
+	if restarted() {
+		t.Error("restarted without a change")
+	}
+
+	toml, err := os.ReadFile(filepath.Join(main, "rig.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.options.Interactive = func() bool { return true }
+	s.write(t, "rig.toml", string(toml)+"\n[services.postgres.settings]\nmax_connections = 5\n")
+	s.expect(t, 0, "", "lock")
+	s.expect(t, 0, "y\n", "approve")
+	if !restarted() {
+		t.Errorf("not restarted after a change: stopped %q", s.daemon.stopped)
+	}
+	if !slices.Contains(s.processNames(), "postgres-18") || restarted() {
+		t.Errorf("after the restart, runs %v and stopped %q", s.processNames(), s.daemon.stopped)
+	}
+}
