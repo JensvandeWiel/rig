@@ -169,3 +169,17 @@ func TestPHPDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestFrankenPHPComesWithItsServer(t *testing.T) {
+	t.Parallel()
+	for server, want := range map[string]int{"artisan": 2, "frankenphp": 3} {
+		cfg := phpConfig(core.Section{"server": server})
+		tools, err := lang.PHP{}.Toolchain(cfg)
+		if err != nil || len(tools) != want {
+			t.Errorf("%s: tools %v, %v", server, tools, err)
+		}
+		if err = (lang.PHP{}).Schema().Validate(cfg); err != nil {
+			t.Errorf("%s: %v", server, err)
+		}
+	}
+}

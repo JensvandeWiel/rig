@@ -68,6 +68,26 @@ type Installer interface {
 	Install(cfg Config) []Step
 }
 
+// ProcessPreparer is a framework that some processes need more from than the
+// checkout's environment.
+type ProcessPreparer interface {
+	// PrepareProcess makes what the process needs, and returns the variables
+	// that point it there.
+	PrepareProcess(request ProcessRequest) ([]string, error)
+}
+
+// ProcessRequest is one process of the application that is about to start.
+type ProcessRequest struct {
+	Config Config
+	// Command is the command line of rig.toml.
+	Command string
+	// Root is the checkout.
+	Root string
+	// StateDir is the instance's own directory in rig's state.
+	StateDir  string
+	Toolchain Environment
+}
+
 // Supervision is what `up` and `down` ask of the daemon.
 type Supervision interface {
 	// Processes lists what runs for an instance, or everything when it is empty.
@@ -634,15 +654,35 @@ func (u *up) startProcesses(ctx context.Context) error {
 		}
 	}
 	for name, command := range u.project.Config.Processes {
-		err := u.opts.Supervision.Start(ctx, ProcessSpec{
+		env, err := u.processEnv(command, environ)
+		if err != nil {
+			return fmt.Errorf("prepare %s: %w", name, err)
+		}
+		err = u.opts.Supervision.Start(ctx, ProcessSpec{
 			Key:   ProcessKey{Instance: u.instance.ID, Name: name},
-			Shell: command, Dir: u.project.Checkout.Root, Env: environ,
+			Shell: command, Dir: u.project.Checkout.Root, Env: env,
 		})
 		if err != nil {
 			return fmt.Errorf("start %s: %w", name, err)
 		}
 	}
 	return u.awaitPorts(ctx)
+}
+
+// processEnv adds to environ what the framework has for this command.
+func (u *up) processEnv(command string, environ []string) ([]string, error) {
+	preparer, ok := u.project.Framework.(ProcessPreparer)
+	if !ok {
+		return environ, nil
+	}
+	added, err := preparer.PrepareProcess(ProcessRequest{
+		Config:    u.project.Config,
+		Command:   command,
+		Root:      u.project.Checkout.Root,
+		StateDir:  filepath.Join(u.app.deps.StateDir, "instances", u.instance.ID),
+		Toolchain: u.env.Toolchain,
+	})
+	return append(slices.Clip(environ), added...), err
 }
 
 // awaitPorts waits until every process listens on the ports its command names.

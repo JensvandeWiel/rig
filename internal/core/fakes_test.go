@@ -233,7 +233,7 @@ func (fakeFramework) Configure(context.Context, string, *core.Config, core.Scrip
 	return nil
 }
 
-func (fakeFramework) ManagedEnv() []string { return []string{"DB_*"} }
+func (fakeFramework) ManagedEnv(core.Config) []string { return []string{"DB_*"} }
 
 func (fakeFramework) Env(_ core.Config, instance core.Instance) []core.EnvVar {
 	return []core.EnvVar{{Name: "DB_DATABASE", Value: instance.Database(), Source: "web"}}

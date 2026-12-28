@@ -18,7 +18,12 @@ let
 
   byName = lib.listToAttrs (map (tool: lib.nameValuePair tool.name tool) tools);
 
-  php =
+  # FrankenPHP embeds a thread-safe PHP of its own build, which the CLI and
+  # Composer then use too, with the same extensions.
+  frankenphp = pkgs.frankenphp.override { php = configured; };
+  php = if byName ? frankenphp then frankenphp.php else configured;
+
+  configured =
     let
       tool = byName.php;
       base = attr pkgs "php${series 2 tool.version}" "PHP ${tool.version}";
@@ -86,6 +91,7 @@ let
 
   build = {
     php = _: adjusted php;
+    frankenphp = _: plain frankenphp;
     composer = _: plain php.packages.composer;
     node = tool: plain (attr pkgs "nodejs_${series 1 tool.version}" "Node ${tool.version}");
     bun = _: plain pkgs.bun;

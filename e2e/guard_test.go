@@ -70,7 +70,7 @@ func newApp(t *testing.T, toolchain core.Environment, mode core.EnvMode, provisi
 		Tests: laravel.Tests(cfg, instance),
 	}
 	if mode != core.EnvOff {
-		request.Managed = append([]string{"PORT_*"}, laravel.ManagedEnv()...)
+		request.Managed = append([]string{"PORT_*"}, laravel.ManagedEnv(cfg)...)
 	}
 	if provisioned && mode != core.EnvOff {
 		request.Variables = laravel.Env(cfg, instance)

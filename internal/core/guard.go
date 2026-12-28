@@ -78,7 +78,7 @@ func (a *App) guard(ctx context.Context, p *Project, resolved *Resolved) error {
 	}
 	// The guard does not set env.vars, so it may not remove them either.
 	if resolved.Mode != EnvOff {
-		request.Managed = managedNames(p.Framework, p.Runtimes)
+		request.Managed = managedNames(p.Config, p.Framework, p.Runtimes)
 	}
 	for _, v := range resolved.Variables {
 		if v.Source != SourceVars {

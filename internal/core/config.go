@@ -147,7 +147,7 @@ func ValidateConfig(cfg Config, framework Framework, runtimes []Runtime) error {
 			return err
 		}
 	}
-	managed := managedNames(framework, runtimes)
+	managed := managedNames(cfg, framework, runtimes)
 	for name := range cfg.Env.Vars {
 		if MatchesManaged(managed, name) {
 			return ConfigErrorf("env.vars may not set %s, rig manages it", name)

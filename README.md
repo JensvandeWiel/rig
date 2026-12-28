@@ -68,6 +68,19 @@ the database up first and refuse while another program is connected to it;
 `restore <name>` also finds the backups of a removed
 worktree by its name. These stop the application's processes while they work.
 
+With `php.server = "frankenphp"`, Laravel Octane serves the application with
+FrankenPHP; `rig init` picks it when the project requires `laravel/octane` and
+`.env` has `OCTANE_SERVER=frankenphp`. The command line, Composer and the tests
+then use the same thread-safe PHP as the server. Nix usually has to compile it,
+which takes some minutes the first time. FrankenPHP listens on loopback only:
+`rig` gives it a copy of Octane's Caddyfile that says so, so keep
+`--caddyfile="${RIG_CADDYFILE}"` in the command.
+
+A project that requires `laravel/reverb` also gets a `reverb` process, on a port
+of each checkout's own, and `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME` and
+their `REVERB_SERVER_*` and `VITE_REVERB_*` companions. The app ID, key and
+secret stay yours, in `.env`.
+
 Xdebug is in every toolchain and off. `rig php xdebug on` writes it to
 `rig.local.toml`, which git ignores, and restarts the processes of the checkout.
 It then connects on port 9003 for every request and command, also in shells that

@@ -54,7 +54,7 @@ type Framework interface {
 	// Configure fills cfg with what it detects in dir, after the runtimes did.
 	Configure(ctx context.Context, dir string, cfg *Config, scripts ScriptRunner) error
 	// ManagedEnv lists the variables the framework owns, see [Resolved].
-	ManagedEnv() []string
+	ManagedEnv(cfg Config) []string
 	// Env is what the framework sets for an instance.
 	Env(cfg Config, instance Instance) []EnvVar
 	// Setup says what has to happen before the processes can run.

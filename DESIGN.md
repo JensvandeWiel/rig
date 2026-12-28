@@ -344,7 +344,7 @@ With `php.server = "frankenphp"` the `web` process is `php artisan octane:start 
 
 - **Loopback only.** Octane's `--host` does not restrict where FrankenPHP listens. `rig` writes a copy of the
   installed Octane's Caddyfile, with the global option `default_bind 127.0.0.1`, to its state directory and passes
-  it as `--caddyfile`. A test checks the listening address of `web`; a request from the LAN is not enough, because a
+  it as `--caddyfile`, which the command names as `${RIG_CADDYFILE}`. `rig` refuses an Octane command without it. A test checks the listening address of `web`; a request from the LAN is not enough, because a
   firewall can hide the problem.
 - **One PHP for everything.** FrankenPHP embeds a thread-safe (ZTS) PHP. The CLI, Composer and tests must use that
   same PHP, extensions and ini: a non-ZTS CLI with the ZTS extension directory breaks. nixpkgs caches FrankenPHP
@@ -404,7 +404,8 @@ The slug is fixed at creation, even if the branch changes. A detached HEAD takes
 - Hostnames and database names are checked for uniqueness across all projects. A second project with the same
   `name` gets a suffix, and `init` says so.
 - A detected Reverb server gets `PORT_REVERB`, a `ws.` hostname, a `reverb` process
-  (`php artisan reverb:start`) and managed `REVERB_*` and `VITE_REVERB_*` values.
+  (`php artisan reverb:start`) and managed `REVERB_*` and `VITE_REVERB_*` values for where the server is. The
+  app ID, key and secret stay the project's own.
 - Ports come from 20000 to 29999, are checked for being free, and are stored. A taken port later is an error
   with a fix command, never a silent change.
 - Worktrees made by plain `git worktree add` or an agent tool are registered on their first `rig up`.

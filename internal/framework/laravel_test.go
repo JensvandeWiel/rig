@@ -84,7 +84,7 @@ func TestEnv(t *testing.T) {
 	values := func(cfg core.Config) map[string]string {
 		out := map[string]string{}
 		for _, v := range (framework.Laravel{}).Env(cfg, instance) {
-			if !core.MatchesManaged(framework.Laravel{}.ManagedEnv(), v.Name) {
+			if !core.MatchesManaged(framework.Laravel{}.ManagedEnv(cfg), v.Name) {
 				t.Errorf("%s is set but not managed", v.Name)
 			}
 			out[v.Name] = v.Value

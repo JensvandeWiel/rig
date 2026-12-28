@@ -38,8 +38,12 @@ func (Laravel) Name() string { return "laravel" }
 func (Laravel) Runtimes() []string { return []string{_php, "js"} }
 
 // ManagedEnv implements [core.Framework].
-func (Laravel) ManagedEnv() []string {
-	return []string{"APP_URL", "DB_*", "REDIS_*", "MAIL_HOST", "MAIL_PORT", "MAIL_MAILER"}
+func (Laravel) ManagedEnv(cfg core.Config) []string {
+	names := []string{"APP_URL", "DB_*", "REDIS_*", "MAIL_HOST", "MAIL_PORT", "MAIL_MAILER"}
+	if usesReverb(cfg) {
+		names = append(names, reverbNames()...)
+	}
+	return names
 }
 
 // Env implements [core.Framework]. An empty DB_URL or REDIS_URL keeps one in
@@ -75,6 +79,9 @@ func (l Laravel) Env(cfg core.Config, instance core.Instance) []core.EnvVar {
 		set("REDIS_PASSWORD", instance.Secrets[core.SecretValkey])
 		set("REDIS_DB", "0")
 		set("REDIS_CACHE_DB", "1")
+	}
+	if usesReverb(cfg) {
+		reverbEnv(instance.Ports[_portReverb], set)
 	}
 	return out
 }
@@ -186,7 +193,7 @@ func (Laravel) Configure(_ context.Context, dir string, cfg *core.Config, script
 		cfg.Processes["vite"] = scripts.RunScript(*cfg, "dev",
 			"--host", "127.0.0.1", "--port", "${PORT_VITE}", "--strictPort")
 	}
-	return nil
+	return servers(dir, env, cfg)
 }
 
 // services adds what the project's .env uses.

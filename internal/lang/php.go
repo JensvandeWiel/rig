@@ -20,6 +20,7 @@ const (
 	_php        = "php"
 	_defaultPHP = "8.4"
 	_xdebug     = "xdebug"
+	_frankenphp = "frankenphp"
 	_gssMode    = "PGGSSENCMODE"
 	// _seriesParts is how many parts name a PHP series.
 	_seriesParts = 2
@@ -142,10 +143,14 @@ func (PHP) Toolchain(cfg core.Config) ([]core.Tool, error) {
 	if _, ok := cfg.Services[core.ServiceMySQL]; ok {
 		extensions = append(extensions, "pdo_mysql", "mysqli")
 	}
-	return []core.Tool{
+	tools := []core.Tool{
 		{Name: _php, Version: cfg.Toolchain[_php], Extensions: extensions},
 		{Name: _composer},
-	}, nil
+	}
+	if cfg.Sections[_php]["server"] == _frankenphp {
+		tools = append(tools, core.Tool{Name: _frankenphp})
+	}
+	return tools, nil
 }
 
 // Install implements [core.Installer].
@@ -192,12 +197,8 @@ func (PHP) validate(cfg core.Config) error {
 	if err := checkKeys(_php, section, "server", "extensions", "ini"); err != nil {
 		return err
 	}
-	server, err := option(_php, section, "server", "artisan", "frankenphp")
-	if err != nil {
+	if _, err := option(_php, section, "server", "artisan", _frankenphp); err != nil {
 		return err
-	}
-	if server == "frankenphp" {
-		return core.ConfigErrorf("php.server = \"frankenphp\" is not supported yet")
 	}
 	extensions, err := stringList(_php, section, "extensions")
 	if err != nil {

@@ -51,8 +51,8 @@ func MatchesManaged(patterns []string, name string) bool {
 }
 
 // managedNames lists what rig and the adapters own.
-func managedNames(framework Framework, runtimes []Runtime) []string {
-	names := append([]string{"PORT_*"}, framework.ManagedEnv()...)
+func managedNames(cfg Config, framework Framework, runtimes []Runtime) []string {
+	names := append([]string{"PORT_*"}, framework.ManagedEnv(cfg)...)
 	for _, runtime := range runtimes {
 		names = append(names, runtime.ManagedEnv()...)
 	}
@@ -85,7 +85,7 @@ func (a *App) Environment(ctx context.Context, dir string) (Resolved, error) {
 	resolved.Stamp = stateFile(project.Checkout, _stampFile)
 	// Also in off mode: what a shell inherited under these names may belong to
 	// another checkout, and would win over .env.
-	resolved.Managed = managedNames(project.Framework, project.Runtimes)
+	resolved.Managed = managedNames(project.Config, project.Framework, project.Runtimes)
 	// What rig.toml sets wins over the shell, also where .env is what says it.
 	if resolved.Mode != EnvOff {
 		resolved.Managed = append(resolved.Managed, slices.Sorted(maps.Keys(project.Config.Env.Vars))...)
