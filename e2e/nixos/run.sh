@@ -2,6 +2,13 @@
 # Runs the platform test inside a NixOS VM. Needs x86_64 Linux with KVM and Nix.
 set -euo pipefail
 
+# Off for now: the VM compiles PHP and FrankenPHP again, which a CI runner has
+# neither the disk nor the time for. RIG_NIXOS_VM=1 runs it all the same.
+if [[ ${RIG_NIXOS_VM:-} != 1 ]]; then
+  echo "skipped: the NixOS VM test is off, set RIG_NIXOS_VM=1 to run it"
+  exit 0
+fi
+
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [[ -w /dev/kvm ]] || {
   echo "/dev/kvm is not writable" >&2

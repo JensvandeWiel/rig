@@ -118,7 +118,7 @@ You need git and Nix with flakes enabled.
 make setup   # switch on the git hooks, once per clone
 make check   # format check, lint, nilaway and tests
 nix develop  # a shell with the toolchain and linters
-e2e/nixos/run.sh  # the toolchain test in a NixOS VM, needs x86_64 Linux and KVM
+RIG_NIXOS_VM=1 e2e/nixos/run.sh  # the platform tests in a NixOS VM (x86_64 Linux, KVM); off in CI for now
 ```
 
 ## Inspiration
