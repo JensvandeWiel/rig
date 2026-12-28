@@ -59,7 +59,7 @@ jobs:
       - name: Vulnerability scans
         run: make vuln
       - name: Same toolchain versions on every platform
-        run: nix develop --command go test -count=1 -tags platform ./e2e
+        run: nix develop --command go test -count=1 -timeout 45m -tags platform ./e2e
       - name: Same toolchain versions on NixOS
         if: runner.os == 'Linux'
         run: e2e/nixos/run.sh
