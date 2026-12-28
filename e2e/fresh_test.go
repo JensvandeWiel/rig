@@ -31,7 +31,8 @@ import (
 )
 
 const (
-	_upTimeout   = 15 * time.Minute
+	// The first `up` of a runner with FrankenPHP compiles PHP.
+	_upTimeout   = 30 * time.Minute
 	_crashDelay  = 20 * time.Second
 	_addUser     = `\App\Models\User::factory()->create(["email" => "kept@example.com"]);`
 	_listUsers   = `echo implode(",", \App\Models\User::orderBy("email")->pluck("email")->all());`
