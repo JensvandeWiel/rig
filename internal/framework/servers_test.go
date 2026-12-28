@@ -92,6 +92,18 @@ func octaneRequest(t *testing.T, command string) core.ProcessRequest {
 	}
 }
 
+func addToCaddyfile(t *testing.T, root, more string) {
+	t.Helper()
+	path := filepath.Join(root, "vendor", "laravel", "octane", "src", "Commands", "stubs", "Caddyfile")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = os.WriteFile(path, append(data, more...), 0o600)
+	}
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 func TestFrankenPHPListensOnLoopbackOnly(t *testing.T) {
 	t.Parallel()
 	request := octaneRequest(t, `php artisan octane:start --caddyfile="${RIG_CADDYFILE}"`)
@@ -122,8 +134,18 @@ func TestOctaneIsRefused(t *testing.T) {
 	const good = `php artisan octane:start --caddyfile="${RIG_CADDYFILE}"`
 	tests := map[string]func(*core.ProcessRequest){
 		"without rig's Caddyfile": func(r *core.ProcessRequest) { r.Command = "php artisan octane:start" },
-		"without the binary":      func(r *core.ProcessRequest) { r.Toolchain.Path = nil },
-		"without Octane":          func(r *core.ProcessRequest) { r.Root = r.StateDir },
+		"with it in a comment": func(r *core.ProcessRequest) {
+			r.Command = "php artisan octane:start --caddyfile=other # ${RIG_CADDYFILE}"
+		},
+		"with a second Caddyfile": func(r *core.ProcessRequest) { r.Command = good + " --caddyfile=other" },
+		"with a Caddyfile that binds": func(r *core.ProcessRequest) {
+			addToCaddyfile(t, r.Root, ":80 {\n\tbind 0.0.0.0\n}\n")
+		},
+		"with another admin address": func(r *core.ProcessRequest) {
+			addToCaddyfile(t, r.Root, "{\n\tadmin 0.0.0.0:2019\n}\n")
+		},
+		"without the binary": func(r *core.ProcessRequest) { r.Toolchain.Path = nil },
+		"without Octane":     func(r *core.ProcessRequest) { r.Root = r.StateDir },
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {

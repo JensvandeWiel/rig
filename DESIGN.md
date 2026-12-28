@@ -344,7 +344,7 @@ With `php.server = "frankenphp"` the `web` process is `php artisan octane:start 
 
 - **Loopback only.** Octane's `--host` does not restrict where FrankenPHP listens. `rig` writes a copy of the
   installed Octane's Caddyfile, with the global option `default_bind 127.0.0.1`, to its state directory and passes
-  it as `--caddyfile`, which the command names as `${RIG_CADDYFILE}`. `rig` refuses an Octane command without it. A test checks the listening address of `web`; a request from the LAN is not enough, because a
+  it as `--caddyfile`, which the command names as `${RIG_CADDYFILE}`. `rig` refuses an Octane command that does not pass it, and a Caddyfile that says where to listen, imports or writes files. A test checks the listening address of `web`; a request from the LAN is not enough, because a
   firewall can hide the problem.
 - **One PHP for everything.** FrankenPHP embeds a thread-safe (ZTS) PHP. The CLI, Composer and tests must use that
   same PHP, extensions and ini: a non-ZTS CLI with the ZTS extension directory breaks. nixpkgs caches FrankenPHP

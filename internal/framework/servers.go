@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,7 +100,7 @@ func (Laravel) PrepareProcess(request core.ProcessRequest) ([]string, error) {
 	if !served || !strings.Contains(request.Command, "octane:") {
 		return nil, nil
 	}
-	if !strings.Contains(request.Command, _caddyfile) {
+	if !passesCaddyfile(request.Command) {
 		return nil, core.ConfigErrorf("the command %q would let FrankenPHP listen on every address: add"+
 			" --caddyfile=\"${%s}\"", request.Command, _caddyfile)
 	}
@@ -130,20 +130,45 @@ func (Laravel) PrepareProcess(request core.ProcessRequest) ([]string, error) {
 	return []string{_caddyfile + "=" + path, "XDG_CONFIG_HOME=" + config, "XDG_DATA_HOME=" + data}, nil
 }
 
+// passesCaddyfile reports whether the command gives Octane rig's Caddyfile, and
+// no other: naming the variable in a comment does not.
+func passesCaddyfile(command string) bool {
+	code := regexp.MustCompile(`(^|\s)#.*`).ReplaceAllString(command, "")
+	given := regexp.MustCompile(`--caddyfile[= ]("\$\{?` + _caddyfile + `\}?"|\$\{?` + _caddyfile + `\}?)(\s|;|$)`)
+	return strings.Count(code, "--caddyfile") == 1 && given.MatchString(code)
+}
+
+// decidesAddresses reports whether a line of a Caddyfile says where to listen,
+// or brings in or writes files, which would undo what rig adds to it.
+func decidesAddresses(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "bind", "default_bind", "import", "output":
+		return true
+	case "admin":
+		return strings.Join(fields[1:], " ") != "{$CADDY_SERVER_ADMIN_HOST}:{$CADDY_SERVER_ADMIN_PORT}"
+	}
+	return false
+}
+
 // loopbackCaddyfile is the Caddyfile of the installed Octane, with loopback as
 // the only address to listen on.
 func loopbackCaddyfile(root string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(_octaneCaddyfile)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, core.ConfigErrorf("php.server is frankenphp, but Octane is not installed:" +
-			" run `composer require laravel/octane`")
-	}
+	// What a dependency brings: it may be anything.
+	data, err := readOptional(root, filepath.FromSlash(_octaneCaddyfile))
 	if err != nil {
 		return nil, fmt.Errorf("read Octane's Caddyfile: %w", err)
 	}
+	if data == nil {
+		return nil, core.ConfigErrorf("php.server is frankenphp, but Octane is not installed:" +
+			" run `composer require laravel/octane`")
+	}
 	// The global options are the first block, without a name.
 	rest, ok := strings.CutPrefix(string(data), "{\n")
-	if !ok || strings.Contains(rest, "default_bind") {
+	if !ok || slices.ContainsFunc(strings.Split(rest, "\n"), decidesAddresses) {
 		return nil, errors.New("rig does not know this version of Octane's Caddyfile: " + _octaneCaddyfile)
 	}
 	return []byte("{\n\tdefault_bind 127.0.0.1\n" + rest), nil
