@@ -391,8 +391,8 @@ The slug is fixed at creation, even if the branch changes. A detached HEAD takes
 | Thing | Main checkout | Worktree for `feature/billing` |
 | --- | --- | --- |
 | Slug | none | `billing` |
-| Web | `https://shop.rig` | `https://billing.shop.rig` |
-| Vite | `https://vite.shop.rig` | `https://vite.billing.shop.rig` |
+| Web | `https://shop.rig.localhost` | `https://billing.shop.rig.localhost` |
+| Vite | `https://vite.shop.rig.localhost` | `https://vite.billing.shop.rig.localhost` |
 | Database | `shop` | `shop__billing` |
 | Test database | `shop__test` | `shop__billing__test` |
 
@@ -572,13 +572,13 @@ shells get the environment.
 
 ## 10. HTTPS
 
-- Hostnames end in `.rig`. The suffix is defined in one place in the code, so it can later become a machine
-  setting; changing it means a new root CA, new resolver setup and new hostnames for existing instances. `.rig` is
-  not reserved: if a later ICANN round delegates it, the suffix must change.
-- `.rig` names resolve only through a resolver that `rig trust` sets up. It is not designed yet: design it
-  (resolver, OS setup on each platform including the Windows side of WSL2, `rig untrust`, `doctor` check) before
-  milestone 3. On macOS, `/etc/resolver/rig` naming a DNS server on a high loopback port works (administrator
-  rights). `dig` does not read `/etc/resolver`, so `doctor` must not use it for this check.
+- Hostnames end in `.rig.localhost`. The suffix is defined in one place in the code, so it can later become a
+  machine setting; changing it means a new root CA and new hostnames for existing instances.
+- `rig` sets up no name resolution. `.localhost` is reserved (RFC 6761), and browsers and curl, also PHP's curl
+  extension, resolve every name below it to loopback by themselves.
+- Other programs ask the system, which may not: on WSL2 with Ubuntu, glibc, Node and PHP's streams did not resolve
+  `a.shop.localhost`. So whatever `rig` gives an application for calls to itself or to its services uses
+  `127.0.0.1`, and `doctor` and the docs say that such a program cannot use the public address.
 - `rig trust` creates a root CA with X.509 name constraints for `rig` (which covers its subdomains), gives it to Caddy, and adds the
   public certificate to the trust store. The constraints also exclude all IPv4 and IPv6 addresses. `rig untrust` reverses it. The key never leaves the state directory.
 - The daemon runs one Caddy and configures it through its admin API on a unix socket. It listens on 80/443 where
@@ -612,13 +612,13 @@ Measured on WSL2 with NAT networking:
 - With `net.ipv4.ip_unprivileged_port_start=80`, an unprivileged server on WSL's `127.0.0.1:80` and `:443` is
   reached from Windows through `localhost`. Windows then listens on loopback only.
 - Windows enforces the name constraints. With the root in the current user's store (no elevation; adding and
-  removing it each show a dialog), Chrome loaded `https://shop.rig` through a hosts entry and refused a certificate
+  removing it each show a dialog), Chrome loaded `https://shop.rig` through a hosts entry (measured with the former `.rig` suffix) and refused a certificate
   that also named `example.com`.
 
 The spikes showed the name constraints enforced by OpenSSL, curl, PHP, Node, Bun, Go, Chrome, Safari and Firefox
-(Linux). Not verified yet: Firefox on macOS; a `.rig` resolver on Linux and WSL2; how browsers treat a `.rig`
-address typed without `https://`; Edge and Firefox on Windows; the port forwarder on macOS; installing into the System
-keychain or a Linux trust store.
+(Linux). Not verified yet: Firefox on macOS; Safari, and browsers on Windows against a server in WSL2, with
+`.localhost` names; Edge and Firefox on Windows; the port forwarder on macOS; installing into the System keychain or
+a Linux trust store.
 
 ## 11. CLI, writes and approval
 
@@ -748,7 +748,7 @@ Build in order. Each is done only when its check passes.
 | Milestone | Item |
 | --- | --- |
 | 1 | Do not pass the Nix compiler and Apple SDK variables (`CC`, `SDKROOT`, `DEVELOPER_DIR`) into the environment |
-| 3 | Design the `.rig` resolver (section 10); Linux and WSL2 are untested |
+| 3 | Verify `.localhost` names in Safari, and from Windows browsers with the server in WSL2 (section 10) |
 | 3 | On macOS, clone PostgreSQL with `file_copy_method = clone` |
 | 3 | Handle ports 80 and 443 already being taken, for example by Valet |
 | 5 | MySQL's `lower_case_table_names` is 2 on macOS, unlike Linux |
